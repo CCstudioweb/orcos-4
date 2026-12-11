@@ -993,7 +993,7 @@ public static class SalouSurroundingsBuilder
         {
             string n = cur.name;
             if (n.IndexOf("Club_Nautic", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                n.IndexOf("Hotel_Planas", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                n.Equals("Hotel_Planas", StringComparison.OrdinalIgnoreCase) ||
                 n.IndexOf("Restaurante_Terramar", StringComparison.OrdinalIgnoreCase) >= 0 ||
                 n.IndexOf("Terraza_Del_Nautic", StringComparison.OrdinalIgnoreCase) >= 0)
             {

@@ -74,6 +74,15 @@ public static class SalouPortBuilder
         BuildWaypointsSpawnsAndRift(rootWaypoints.transform, mats);
         BuildCameras(rootCams.transform);
 
+        ApplyWorldScaleGroundUVs(new[]
+        {
+            rootEnv.transform,
+            rootRoads.transform,
+            rootNautic.transform,
+            rootHarbor.transform,
+            rootProps.transform
+        });
+
         AssetDatabase.SaveAssets();
         AssetDatabase.Refresh();
         EditorSceneManager.SaveScene(scene, ScenePath);
@@ -138,11 +147,19 @@ public static class SalouPortBuilder
         {
             ["water"] = MakeMat("M_MediterraneanWater", new Color(0.06f, 0.50f, 0.64f), 0.78f, 0.05f, waterShader),
             ["land"] = MakeMat("M_HarborConcrete", new Color(0.78f, 0.74f, 0.67f), 0.12f),
+            ["orthoGround"] = MakeMat("M_SalouPort_RealOrthoGround", Color.white, 0.16f),
+            ["hotelPlanasRealFacade"] = MakeMat("M_HotelPlanas_RealFacade", Color.white, 0.26f),
+            ["clubNauticGlassReal"] = MakeMat("M_ClubNautic_PanoramicGlass", Color.white, 0.65f),
+            ["clubNauticLowerReal"] = MakeMat("M_ClubNautic_LowerPanel", Color.white, 0.24f),
+            ["portCapitaniaFacade"] = MakeMat("M_PortCapitania_Facade", Color.white, 0.30f),
+            ["gasolineraFacade"] = MakeMat("M_GasolineraNautica_Facade", Color.white, 0.30f),
             ["seawall"] = MakeMat("M_StoneSeawall", new Color(0.66f, 0.59f, 0.49f), 0.10f),
             ["sand"] = MakeMat("M_SalouSand", new Color(0.90f, 0.79f, 0.56f), 0.08f),
-            ["asphalt"] = MakeMat("M_AsphaltRoad", new Color(0.37f, 0.39f, 0.42f), 0.18f),
-            ["walkway"] = MakeMat("M_PierWalkway", new Color(0.84f, 0.79f, 0.69f), 0.14f),
-            ["wood"] = MakeMat("M_PontoonWood", new Color(0.57f, 0.39f, 0.23f), 0.18f),
+            ["asphalt"] = MakeMat("M_AsphaltRoad", new Color(0.50f, 0.50f, 0.49f), 0.24f),
+            ["walkway"] = MakeMat("M_PierWalkway", new Color(0.84f, 0.79f, 0.69f), 0.22f),
+            ["terraceTiles"] = MakeMat("M_TerraceTiles", new Color(0.88f, 0.85f, 0.79f), 0.28f),
+            ["rope"] = MakeMat("M_MooringRope", new Color(0.76f, 0.63f, 0.40f), 0.08f),
+            ["wood"] = MakeMat("M_PontoonWood", new Color(0.57f, 0.39f, 0.23f), 0.24f),
             ["pergolaWood"] = MakeMat("M_PergolaWood", new Color(0.46f, 0.30f, 0.17f), 0.16f),
             ["planterBrown"] = MakeMat("M_PlanterTerracotta", new Color(0.55f, 0.31f, 0.20f), 0.16f),
             ["soil"] = MakeMat("M_PlanterSoil", new Color(0.24f, 0.17f, 0.12f), 0.06f),
@@ -286,6 +303,17 @@ public static class SalouPortBuilder
         go.AddComponent<MeshFilter>().sharedMesh = mesh;
         go.AddComponent<MeshRenderer>().sharedMaterials = new[] { mats["land"], mats["seawall"] };
         go.AddComponent<MeshCollider>().sharedMesh = mesh;
+
+        // Exact 1:1 metric ICGC Catalunya 4K Real Orthophoto Ground Overlay (X in [-188, 168], Z in [-228, 128])
+        // Sits +1.5cm above SalouPortLandmass and below raised road/walkway/terrace curbs -> zero z-fighting, zero edge streaking!
+        var orthoMesh = CreateRealOrthoGroundOverlayMesh("SalouPort_RealOrthoGround", poly, LandY + 0.015f, -190f, 170f, -230f, 130f, 2f);
+        if (orthoMesh != null)
+        {
+            var orthoGo = new GameObject("Port_De_Salou_RealOrtho_Ground");
+            orthoGo.transform.SetParent(parent);
+            orthoGo.AddComponent<MeshFilter>().sharedMesh = orthoMesh;
+            orthoGo.AddComponent<MeshRenderer>().sharedMaterial = mats["orthoGround"];
+        }
 
         // Stone quay coping apron along the curving north harbor promenade + east quay + southern espigon water edges!
         Vector3[] northQuayEdge =
@@ -431,13 +459,33 @@ public static class SalouPortBuilder
 
                     if (k > 0 && k < posts && k % 2 == 0)
                     {
-                        var ped = GameObject.CreatePrimitive(PrimitiveType.Cube);
-                        ped.name = $"PowerPedestal_{i}_{k}";
-                        ped.transform.SetParent(pGo.transform);
-                        ped.transform.position = new Vector3(pos.x, 1.02f, pos.z);
-                        ped.transform.rotation = rot;
-                        ped.transform.localScale = new Vector3(0.32f, 0.72f, 0.28f);
-                        ped.GetComponent<Renderer>().sharedMaterial = mats["white"];
+                        float pedYaw = rot.eulerAngles.y + 90f;
+                        if (TrySpawnHarborProp($"{ImportsDir}/HarborProps/Prop_Salou_MarinaPedestal.fbx", pGo.transform, $"PowerPedestal_{i}_{k}",
+                            new Vector3(pos.x, 0.72f, pos.z), pedYaw, 1.05f, 0.72f, mats) == null)
+                        {
+                            var ped = GameObject.CreatePrimitive(PrimitiveType.Cube);
+                            ped.name = $"PowerPedestal_{i}_{k}";
+                            ped.transform.SetParent(pGo.transform);
+                            ped.transform.position = new Vector3(pos.x, 1.02f, pos.z);
+                            ped.transform.rotation = rot;
+                            ped.transform.localScale = new Vector3(0.32f, 0.72f, 0.28f);
+                            ped.GetComponent<Renderer>().sharedMaterial = mats["white"];
+                        }
+                    }
+
+                    // Stainless dock cleats + occasional coiled mooring rope along pontoon edges
+                    if (k > 0 && k < posts)
+                    {
+                        float side = (k % 2 == 0) ? 1f : -1f;
+                        Vector3 cleatPos = pos + perp * (side * 1.02f);
+                        TrySpawnHarborProp($"{ImportsDir}/HarborProps/Prop_Salou_DockCleat.fbx", pGo.transform, $"Pontoon_Cleat_{i}_{k}",
+                            new Vector3(cleatPos.x, 0.72f, cleatPos.z), rot.eulerAngles.y + 90f, 0.19f, 0.72f, mats, disableColliders: true);
+                        if (k % 3 == 1)
+                        {
+                            Vector3 ropePos = pos - perp * (side * 0.78f);
+                            TrySpawnHarborProp($"{ImportsDir}/HarborProps/Prop_Salou_CoiledRope.fbx", pGo.transform, $"Pontoon_Rope_{i}_{k}",
+                                new Vector3(ropePos.x, 0.72f, ropePos.z), k * 47f, 0.18f, 0.72f, mats, disableColliders: true);
+                        }
                     }
                 }
             }
@@ -525,17 +573,17 @@ public static class SalouPortBuilder
 
         var basePts = MakeCirclePoly(cx, cz, R, segs);
         var lower = CreateExtrudedPolygonMesh("ClubNautic_Circular_Lower", basePts, LandY, LandY + 4.3f);
-        CreateMeshGO("Club_Nautic_Circular_Lower", nauticGo.transform, lower, mats["nauticWall"], mats["nauticWall"]);
+        CreateMeshGO("Club_Nautic_Circular_Lower", nauticGo.transform, lower, mats["nauticWall"], mats["clubNauticLowerReal"]);
 
         // Crisp white window sill cornice below panoramic glass band
         var sillPts = MakeCirclePoly(cx, cz, R + 0.35f, segs);
         var sillMesh = CreateExtrudedPolygonMesh("ClubNautic_WindowSill", sillPts, LandY + 4.2f, LandY + 4.58f);
         CreateMeshGO("Club_Nautic_Window_Sill", nauticGo.transform, sillMesh, mats["white"], mats["white"]);
 
-        // Recessed 360-degree panoramic reflective glass band
+        // Recessed 360-degree panoramic reflective glass band with HD interior-mapped yacht-club ribbon texture!
         var glassPts = MakeCirclePoly(cx, cz, R - 0.85f, segs);
         var glass = CreateExtrudedPolygonMesh("ClubNautic_Circular_Glass", glassPts, LandY + 4.55f, LandY + 7.70f);
-        CreateMeshGO("Club_Nautic_Panoramic_Glass", nauticGo.transform, glass, mats["glass"], mats["glass"]);
+        CreateMeshGO("Club_Nautic_Panoramic_Glass", nauticGo.transform, glass, mats["glass"], mats["clubNauticGlassReal"]);
 
         // 36 evenly spaced vertical white architectural window mullions + mid-transoms around the full 360-degree drum
         var mullionsRoot = new GameObject("Club_Nautic_Window_Mullions");
@@ -620,52 +668,53 @@ public static class SalouPortBuilder
         var parapet = CreateExtrudedPolygonMesh("HotelPlanas_Parapet", roofPts, LandY + h - 0.2f, LandY + h + 0.95f);
         CreateMeshGO("Hotel_Planas_Parapet", hpRoot.transform, parapet, mats["white"], mats["white"]);
 
-        // 5 Mediterranean floors: recessed glass window strips + white balcony slabs + crisp balcony railings!
-        var winPts = ScalePolygonAboutCenter(b.points, b.center, 1.006f);
-        var balcPts = ScalePolygonAboutCenter(b.points, b.center, 1.032f);
-        var railPts = ScalePolygonAboutCenter(b.points, b.center, 1.036f);
+        // REAL PERSPECTIVE-RECTIFIED PHOTO FACADE along exact South facade edge pt[5]=(-1.48, 88.90) -> pt[6]=(40.65, 95.73)!
+        // Matches exact real Hotel Planas proportions (42.68m wide x 19.5m tall), flush +0.18m outward along SSE normal (+0.160, -0.987)
+        Vector2 pLeft = new Vector2(-1.48f, 88.90f);
+        Vector2 pRight = new Vector2(40.65f, 95.73f);
+        Vector2 edge = pRight - pLeft;
+        float facadeWidth = edge.magnitude;
+        Vector2 mid = 0.5f * (pLeft + pRight);
+        Vector2 outNormal = new Vector2(edge.y, -edge.x).normalized; // SSE outward toward Club Nautic & Harbor
+        float facadeYaw = -Mathf.Atan2(edge.y, edge.x) * Mathf.Rad2Deg; // -9.21 deg -> Quad +X goes pLeft->pRight, -Z faces outward!
 
-        for (int f = 1; f <= 5; f++)
-        {
-            float yFloor = LandY + f * 3.35f;
-            var winBand = CreateExtrudedPolygonMesh($"HotelPlanas_Windows_{f}", winPts, yFloor + 0.55f, yFloor + 2.35f);
-            CreateMeshGO($"Window_Band_{f}", hpRoot.transform, winBand, mats["glass"], mats["glass"]);
+        var realFacade = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        realFacade.name = "Hotel_Planas_RealPhoto_Facade";
+        realFacade.transform.SetParent(hpRoot.transform);
+        realFacade.transform.position = new Vector3(mid.x + outNormal.x * 0.18f, LandY + h * 0.5f, mid.y + outNormal.y * 0.18f);
+        realFacade.transform.rotation = Quaternion.Euler(0f, facadeYaw, 0f);
+        realFacade.transform.localScale = new Vector3(facadeWidth, h, 1f);
+        UnityEngine.Object.DestroyImmediate(realFacade.GetComponent<Collider>());
+        realFacade.GetComponent<Renderer>().sharedMaterial = mats["hotelPlanasRealFacade"];
 
-            var slab = CreateExtrudedPolygonMesh($"HotelPlanas_Balcony_{f}", balcPts, yFloor, yFloor + 0.42f);
-            CreateMeshGO($"Balcony_Slab_{f}", hpRoot.transform, slab, mats["white"], mats["white"]);
+        // Subtle architectural side/roof trim cornice above real photo facade (zero overlap with real balconies!)
+        var cornice = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        cornice.name = "Hotel_Planas_SouthCornice";
+        cornice.transform.SetParent(hpRoot.transform);
+        cornice.transform.position = new Vector3(mid.x + outNormal.x * 0.42f, LandY + h + 0.15f, mid.y + outNormal.y * 0.42f);
+        cornice.transform.rotation = Quaternion.Euler(0f, facadeYaw, 0f);
+        cornice.transform.localScale = new Vector3(facadeWidth + 0.9f, 0.52f, 0.85f);
+        cornice.GetComponent<Renderer>().sharedMaterial = mats["white"];
 
-            // Balcony top rail + lower rail bar
-            var topRail = CreateExtrudedPolygonMesh($"HotelPlanas_BalconyRail_{f}", railPts, yFloor + 1.08f, yFloor + 1.24f);
-            CreateMeshGO($"Balcony_TopRail_{f}", hpRoot.transform, topRail, mats["white"], mats["darkMetal"]);
-
-            var midRail = CreateExtrudedPolygonMesh($"HotelPlanas_BalconyMid_{f}", railPts, yFloor + 0.68f, yFloor + 0.78f);
-            CreateMeshGO($"Balcony_MidRail_{f}", hpRoot.transform, midRail, mats["metal"], mats["metal"]);
-        }
-
-        // Vertical architectural balcony dividers along the south facade facing the harbor
-        var southRail = new GameObject("Hotel_Planas_Balcony_Dividers");
-        southRail.transform.SetParent(hpRoot.transform);
-        for (int k = 0; k < 10; k++)
-        {
-            float xPos = Mathf.Lerp(-5.5f, 37.5f, k / 9f);
-            var div = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            div.name = $"Divider_{k}";
-            div.transform.SetParent(southRail.transform);
-            div.transform.position = new Vector3(xPos, LandY + h * 0.54f, 88.4f);
-            div.transform.localScale = new Vector3(0.32f, h * 0.76f, 1.15f);
-            div.GetComponent<Renderer>().sharedMaterial = mats["white"];
-        }
+        // Real Hotel Planas rectangular turquoise courtyard pool & sunlit terrace directly in front of the South wing (audited from ICGC ortho & drone photos!)
+        var hpPool = new GameObject("Hotel_Planas_Courtyard_Pool");
+        hpPool.transform.SetParent(hpRoot.transform);
+        hpPool.transform.position = new Vector3(13.0f, LandY, 83.2f);
+        hpPool.transform.rotation = Quaternion.Euler(0f, facadeYaw, 0f);
+        CreatePart(hpPool.transform, "Pool_SunDeck", PrimitiveType.Cube, new Vector3(0f, 0.12f, 0f), new Vector3(22.0f, 0.24f, 10.6f), mats["walkway"]);
+        CreatePart(hpPool.transform, "Pool_CopingRim", PrimitiveType.Cube, new Vector3(0f, 0.24f, 0.2f), new Vector3(13.6f, 0.22f, 6.8f), mats["white"]);
+        CreatePart(hpPool.transform, "Pool_Water", PrimitiveType.Cube, new Vector3(0f, 0.30f, 0.2f), new Vector3(12.2f, 0.14f, 5.4f), mats["poolWater"]);
 
         // Crisp rooftop "HOTEL PLANAS" 3D signage on white support frame facing South-Southwest (-Z)
         var signHolder = new GameObject("Hotel_Planas_Rooftop_Sign");
         signHolder.transform.SetParent(hpRoot.transform);
-        signHolder.transform.position = new Vector3(b.center.x + 2.5f, LandY + h + 3.0f, b.center.z - 16.0f);
-        signHolder.transform.rotation = Quaternion.Euler(0f, -12f, 0f);
+        signHolder.transform.position = new Vector3(mid.x + 1.5f, LandY + h + 3.0f, mid.y + 1.0f);
+        signHolder.transform.rotation = Quaternion.Euler(0f, facadeYaw, 0f);
 
         CreatePart(signHolder.transform, "Sign_Strut_L", PrimitiveType.Cube, new Vector3(-9.0f, -1.6f, 0.25f), new Vector3(0.28f, 3.2f, 0.28f), mats["metal"]);
         CreatePart(signHolder.transform, "Sign_Strut_C", PrimitiveType.Cube, new Vector3(0.0f, -1.6f, 0.25f), new Vector3(0.28f, 3.2f, 0.28f), mats["metal"]);
         CreatePart(signHolder.transform, "Sign_Strut_R", PrimitiveType.Cube, new Vector3(9.0f, -1.6f, 0.25f), new Vector3(0.28f, 3.2f, 0.28f), mats["metal"]);
-        CreatePart(signHolder.transform, "Sign_BackBar", PrimitiveType.Cube, new Vector3(0f, 0f, 0.32f), new Vector3(23.5f, 0.42f, 0.24f), mats["white"]);
+        CreatePart(signHolder.transform, "Sign_BackBar", PrimitiveType.Cube, new Vector3(0f, -1.35f, 0.28f), new Vector3(23.5f, 0.36f, 0.24f), mats["white"]);
 
         var tm = signHolder.AddComponent<TextMesh>();
         tm.text = "HOTEL PLANAS";
@@ -694,7 +743,7 @@ public static class SalouPortBuilder
         deck.transform.SetParent(terrace.transform);
         deck.transform.position = new Vector3(0.5f, LandY + 0.25f, -43.75f);
         deck.transform.localScale = new Vector3(38.0f, 0.18f, 19.4f);
-        deck.GetComponent<Renderer>().sharedMaterial = mats["walkway"];
+        deck.GetComponent<Renderer>().sharedMaterial = mats["terraceTiles"];
 
         // REAL-LIFE AUDIT FIX: South border facing the boats is a CONTINUOUS OPAQUE hedge + privacy fence (NO fake central south staircase!).
         // REAL ENTRANCE of La Terrassa del Nautic is on the EAST LATERAL FLANK (x = +19.4, z = [-42.6, -35.6]) facing the East Access Road!
@@ -934,10 +983,26 @@ public static class SalouPortBuilder
         CreatePart(ctrl.transform, "Booth_RoofOverhang", PrimitiveType.Cube, new Vector3(0f, 2.94f, 0f), new Vector3(6.2f, 0.40f, 4.9f), mats["white"]);
         CreatePart(ctrl.transform, "Booth_RoofTrim", PrimitiveType.Cube, new Vector3(0f, 3.18f, 0f), new Vector3(6.3f, 0.10f, 5.0f), mats["nauticWall"]);
         CreatePart(ctrl.transform, "Booth_RoofRedUnit", PrimitiveType.Cube, new Vector3(-0.6f, 3.40f, -0.4f), new Vector3(1.25f, 0.36f, 0.88f), mats["redSign"]);
-        CreatePart(ctrl.transform, "Win_Front_Frame", PrimitiveType.Cube, new Vector3(0f, 1.68f, -1.90f), new Vector3(3.0f, 1.32f, 0.14f), mats["darkMetal"]);
-        CreatePart(ctrl.transform, "Win_Front_Glass", PrimitiveType.Cube, new Vector3(0f, 1.68f, -1.94f), new Vector3(2.78f, 1.12f, 0.10f), mats["glass"]);
-        CreatePart(ctrl.transform, "Win_Left_Frame", PrimitiveType.Cube, new Vector3(-2.40f, 1.68f, 0f), new Vector3(0.14f, 1.32f, 2.2f), mats["darkMetal"]);
-        CreatePart(ctrl.transform, "Win_Left_Glass", PrimitiveType.Cube, new Vector3(-2.44f, 1.68f, 0f), new Vector3(0.10f, 1.12f, 1.98f), mats["glass"]);
+
+        // Flush HD "PORT ESPORTIU DE SALOU · CAPITANIA" real-inspired facade panels on South (-Z) & West (-X) faces!
+        var capSouth = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        capSouth.name = "Booth_Capitania_FrontFacade";
+        capSouth.transform.SetParent(ctrl.transform, false);
+        capSouth.transform.localPosition = new Vector3(0f, 1.50f, -1.94f);
+        capSouth.transform.localRotation = Quaternion.identity;
+        capSouth.transform.localScale = new Vector3(4.84f, 2.58f, 1f);
+        UnityEngine.Object.DestroyImmediate(capSouth.GetComponent<Collider>());
+        capSouth.GetComponent<Renderer>().sharedMaterial = mats["portCapitaniaFacade"];
+
+        var capWest = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        capWest.name = "Booth_Capitania_SideFacade";
+        capWest.transform.SetParent(ctrl.transform, false);
+        capWest.transform.localPosition = new Vector3(-2.44f, 1.50f, 0f);
+        capWest.transform.localRotation = Quaternion.Euler(0f, 90f, 0f);
+        capWest.transform.localScale = new Vector3(3.84f, 2.58f, 1f);
+        UnityEngine.Object.DestroyImmediate(capWest.GetComponent<Collider>());
+        capWest.GetComponent<Renderer>().sharedMaterial = mats["portCapitaniaFacade"];
+
         CreateCafeChair(ctrl.transform, "Booth_Chair", new Vector3(-3.15f, 0.32f, -1.1f), 55f, mats["white"]);
 
         // 3. NORTH QUAY RENTAL JET SKIS ON MODULAR FLOATING DOCK PADS (100% on harbor water just south of quay wall — ZERO terrain clipping!)
@@ -1216,7 +1281,11 @@ public static class SalouPortBuilder
             if (k % 2 == 0)
             {
                 CreateHarborStreetLamp(espigonRoot.transform, $"Espigon_StreetLamp_{k}", new Vector3(ex, LandY, ez - 6.8f), 0f, mats);
-                CreatePart(espigonRoot.transform, $"Espigon_BlueBin_{k}", PrimitiveType.Cylinder, new Vector3(ex + 2.0f, LandY + 0.48f, ez + 3.4f), new Vector3(0.55f, 0.48f, 0.55f), mats["boatBlue"]);
+                if (TrySpawnHarborProp($"{ImportsDir}/HarborProps/Prop_Salou_MarinaTrashBin.fbx", espigonRoot.transform, $"Espigon_MarinaBin_{k}",
+                    new Vector3(ex + 2.0f, LandY, ez + 3.4f), 0f, 0.94f, LandY + 0.04f, mats) == null)
+                {
+                    CreatePart(espigonRoot.transform, $"Espigon_BlueBin_{k}", PrimitiveType.Cylinder, new Vector3(ex + 2.0f, LandY + 0.48f, ez + 3.4f), new Vector3(0.55f, 0.48f, 0.55f), mats["boatBlue"]);
+                }
             }
 
             Vector3 yachtPos = new Vector3(ex, 0.16f, ez + 10.6f);
@@ -1463,6 +1532,9 @@ public static class SalouPortBuilder
         SpawnVehicle(parent, "Parked_Car_2", $"{ImportsDir}/Cars/sedan.fbx", new Vector3(33.5f, LandY, -31.8f), -74f, false, mats["boatRed"], mats);
         SpawnVehicle(parent, "Parked_Car_3", $"{ImportsDir}/Cars/hatchback-sports.fbx", new Vector3(33.2f, LandY, -26.8f), -74f, false, mats["vanWhite"], mats);
         SpawnVehicle(parent, "Parked_Car_4", $"{ImportsDir}/Cars/sedan-sports.fbx", new Vector3(32.8f, LandY, -21.8f), -74f, false, mats["carBlue"], mats);
+
+        // 5. RICH MEDITERRANEAN NAUTICAL & PROMENADE PROPS (Marina Pedestals, Lifebuoy Posts, Benches, Bins, Olive Planters, Cleats, Coiled Ropes & CC0 Drains/Manholes!)
+        BuildNauticalAndPromenadeProps(parent, mats);
     }
 
     private static Camera BuildCameras(Transform parent)
@@ -1528,6 +1600,18 @@ public static class SalouPortBuilder
         craneCam.backgroundColor = new Color(0.42f, 0.72f, 0.96f);
         craneCam.enabled = false;
 
+        // 6. Dedicated Verification Camera: Real Photo-Rectified Hotel Planas Facade + Courtyard Pool + Club Nautic Foreground!
+        var hpGo = new GameObject("Cam_HotelPlanas_RealFacade");
+        hpGo.transform.SetParent(parent);
+        hpGo.transform.position = new Vector3(28.0f, LandY + 13.5f, 36.0f);
+        hpGo.transform.LookAt(new Vector3(19.5f, LandY + 10.5f, 92.3f));
+        var hpCam = hpGo.AddComponent<Camera>();
+        hpCam.fieldOfView = 46f;
+        hpCam.farClipPlane = 1000f;
+        hpCam.clearFlags = CameraClearFlags.SolidColor;
+        hpCam.backgroundColor = new Color(0.42f, 0.72f, 0.96f);
+        hpCam.enabled = false;
+
         return mainCam;
     }
 
@@ -1544,6 +1628,7 @@ public static class SalouPortBuilder
             RenderCamToPng(camRoot.Find("Cam_TopDown_GoogleMaps")?.GetComponent<Camera>(), Path.Combine(outDir, "09_unity6_port_de_salou_topdown.png"), 1280, 720);
             RenderCamToPng(camRoot.Find("Cam_Espigon_Overview")?.GetComponent<Camera>(), Path.Combine(outDir, "15_unity6_port_espigon_overview.png"), 1280, 720);
             RenderCamToPng(camRoot.Find("Cam_BoatCrane_RentABoat")?.GetComponent<Camera>(), Path.Combine(outDir, "26_unity6_crane_rentaboat_closeup.png"), 1280, 720);
+            RenderCamToPng(camRoot.Find("Cam_HotelPlanas_RealFacade")?.GetComponent<Camera>(), Path.Combine(outDir, "31_unity6_hotel_planas_real_texture.png"), 1280, 720);
         }
         catch (Exception ex)
         {
@@ -1657,7 +1742,50 @@ public static class SalouPortBuilder
         if (spawned == null)
         {
             CreateStylizedVehicle(parent, name, pos, yaw, isVan, fallbackBodyMat, mats);
+            return;
         }
+
+        // Add tight local-space solid BoxCollider so player & enemies collide cleanly with every parked vehicle!
+        AddTightLocalBoxCollider(spawned);
+    }
+
+    private static void AddTightLocalBoxCollider(GameObject root)
+    {
+        if (root == null) return;
+        foreach (var existingCol in root.GetComponentsInChildren<Collider>(true))
+        {
+            UnityEngine.Object.DestroyImmediate(existingCol);
+        }
+
+        var filters = root.GetComponentsInChildren<MeshFilter>(true);
+        if (filters.Length == 0) return;
+
+        bool hasBounds = false;
+        Vector3 minLocal = new Vector3(float.MaxValue, float.MaxValue, float.MaxValue);
+        Vector3 maxLocal = new Vector3(float.MinValue, float.MinValue, float.MinValue);
+
+        foreach (var mf in filters)
+        {
+            if (mf.sharedMesh == null) continue;
+            Bounds mb = mf.sharedMesh.bounds;
+            Vector3 c = mb.center;
+            Vector3 e = mb.extents;
+            for (int sx = -1; sx <= 1; sx += 2)
+            for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+            {
+                Vector3 cornerWorld = mf.transform.TransformPoint(new Vector3(c.x + sx * e.x, c.y + sy * e.y, c.z + sz * e.z));
+                Vector3 cornerLocal = root.transform.InverseTransformPoint(cornerWorld);
+                minLocal = Vector3.Min(minLocal, cornerLocal);
+                maxLocal = Vector3.Max(maxLocal, cornerLocal);
+                hasBounds = true;
+            }
+        }
+
+        if (!hasBounds) return;
+        var bc = root.AddComponent<BoxCollider>();
+        bc.center = 0.5f * (minLocal + maxLocal);
+        bc.size = maxLocal - minLocal;
     }
 
     private static GameObject TrySpawnNauticalFbx(
@@ -2097,6 +2225,8 @@ public static class SalouPortBuilder
 
     private static void CreateMooringBollard(Transform parent, string name, Vector3 pos, Dictionary<string, Material> mats)
     {
+        if (TrySpawnKenneyModel($"{ImportsDir}/HarborProps/Prop_Bollard.fbx", parent, name, pos, 0f, 0.68f, pos.y, mats["darkMetal"], mats) != null)
+            return;
         if (TrySpawnKenneyModel($"{ImportsDir}/DowntownCity/Prop_Bollard.fbx", parent, name, pos, 0f, 0.68f, pos.y, mats["darkMetal"], mats) != null)
             return;
         var go = new GameObject(name);
@@ -2267,14 +2397,31 @@ public static class SalouPortBuilder
         fuel.transform.position = pos;
         fuel.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
 
-        // Raised concrete fuel island + white/blue service cabinet + twin fuel pumps
+        // Raised concrete fuel island + HD "PORT DE SALOU · GASOLINERA NÀUTICA" attendant booth + twin fuel pumps
         CreatePart(fuel.transform, "Fuel_Island", PrimitiveType.Cube, new Vector3(0f, 0.14f, 0f), new Vector3(9.6f, 0.28f, 4.4f), mats["walkway"]);
-        CreatePart(fuel.transform, "Fuel_Cabinet_Base", PrimitiveType.Cube, new Vector3(3.0f, 0.52f, 0f), new Vector3(2.4f, 0.72f, 2.2f), mats["blueSign"]);
-        CreatePart(fuel.transform, "Fuel_Cabinet_Top", PrimitiveType.Cube, new Vector3(3.0f, 1.48f, 0f), new Vector3(2.35f, 1.25f, 2.15f), mats["white"]);
-        CreatePart(fuel.transform, "Fuel_Pump_1", PrimitiveType.Cube, new Vector3(-1.4f, 1.15f, 0f), new Vector3(0.75f, 1.75f, 0.65f), mats["white"]);
-        CreatePart(fuel.transform, "Fuel_Pump_2", PrimitiveType.Cube, new Vector3(0.5f, 1.15f, 0f), new Vector3(0.75f, 1.75f, 0.65f), mats["white"]);
-        CreatePart(fuel.transform, "Fuel_Pump_Screen1", PrimitiveType.Cube, new Vector3(-1.4f, 1.55f, -0.34f), new Vector3(0.52f, 0.42f, 0.06f), mats["darkMetal"]);
-        CreatePart(fuel.transform, "Fuel_Pump_Screen2", PrimitiveType.Cube, new Vector3(0.5f, 1.55f, -0.34f), new Vector3(0.52f, 0.42f, 0.06f), mats["darkMetal"]);
+        CreatePart(fuel.transform, "Fuel_Booth_Body", PrimitiveType.Cube, new Vector3(2.8f, 1.48f, 0f), new Vector3(4.2f, 2.52f, 2.5f), mats["white"]);
+        var gasFront = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        gasFront.name = "Gasolinera_FrontFacade";
+        gasFront.transform.SetParent(fuel.transform, false);
+        gasFront.transform.localPosition = new Vector3(2.8f, 1.50f, -1.28f);
+        gasFront.transform.localRotation = Quaternion.identity;
+        gasFront.transform.localScale = new Vector3(4.22f, 2.48f, 1f);
+        UnityEngine.Object.DestroyImmediate(gasFront.GetComponent<Collider>());
+        gasFront.GetComponent<Renderer>().sharedMaterial = mats["gasolineraFacade"];
+
+        var gasBack = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        gasBack.name = "Gasolinera_HarborFacade";
+        gasBack.transform.SetParent(fuel.transform, false);
+        gasBack.transform.localPosition = new Vector3(2.8f, 1.50f, 1.28f);
+        gasBack.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+        gasBack.transform.localScale = new Vector3(4.22f, 2.48f, 1f);
+        UnityEngine.Object.DestroyImmediate(gasBack.GetComponent<Collider>());
+        gasBack.GetComponent<Renderer>().sharedMaterial = mats["gasolineraFacade"];
+
+        CreatePart(fuel.transform, "Fuel_Pump_1", PrimitiveType.Cube, new Vector3(-1.8f, 1.15f, 0f), new Vector3(0.75f, 1.75f, 0.65f), mats["white"]);
+        CreatePart(fuel.transform, "Fuel_Pump_2", PrimitiveType.Cube, new Vector3(-0.3f, 1.15f, 0f), new Vector3(0.75f, 1.75f, 0.65f), mats["white"]);
+        CreatePart(fuel.transform, "Fuel_Pump_Screen1", PrimitiveType.Cube, new Vector3(-1.8f, 1.55f, -0.34f), new Vector3(0.52f, 0.42f, 0.06f), mats["darkMetal"]);
+        CreatePart(fuel.transform, "Fuel_Pump_Screen2", PrimitiveType.Cube, new Vector3(-0.3f, 1.55f, -0.34f), new Vector3(0.52f, 0.42f, 0.06f), mats["darkMetal"]);
 
         // White steel canopy support pillars + iconic BLUE & YELLOW flat canopy (matching Reference Photo #5!)
         CreatePart(fuel.transform, "Canopy_Col_1", PrimitiveType.Cube, new Vector3(-2.4f, 2.4f, 0f), new Vector3(0.28f, 4.5f, 0.28f), mats["white"]);
@@ -2846,6 +2993,125 @@ public static class SalouPortBuilder
         return go;
     }
 
+    private static Mesh CreateRealOrthoGroundOverlayMesh(
+        string assetName,
+        List<Pt2> rawPoly,
+        float yTop,
+        float orthoMinX,
+        float orthoMaxX,
+        float orthoMinZ,
+        float orthoMaxZ,
+        float insetMargin)
+    {
+        var poly = new List<Vector2>();
+        foreach (var p in rawPoly)
+        {
+            var v = new Vector2(p.x, p.z);
+            if (poly.Count == 0 || Vector2.Distance(poly[poly.Count - 1], v) > 0.1f)
+                poly.Add(v);
+        }
+        if (poly.Count > 2 && Vector2.Distance(poly[0], poly[poly.Count - 1]) < 0.1f)
+            poly.RemoveAt(poly.Count - 1);
+        if (poly.Count < 3) return null;
+
+        if (SignedArea(poly) < 0f) poly.Reverse();
+        var ears = TriangulateCCW(poly);
+
+        float clipMinX = orthoMinX + insetMargin;
+        float clipMaxX = orthoMaxX - insetMargin;
+        float clipMinZ = orthoMinZ + insetMargin;
+        float clipMaxZ = orthoMaxZ - insetMargin;
+        float spanX = orthoMaxX - orthoMinX;
+        float spanZ = orthoMaxZ - orthoMinZ;
+
+        var verts = new List<Vector3>();
+        var norms = new List<Vector3>();
+        var uvs = new List<Vector2>();
+        var tris = new List<int>();
+
+        for (int i = 0; i < ears.Count; i += 3)
+        {
+            var tri = new List<Vector2>(7) { poly[ears[i]], poly[ears[i + 1]], poly[ears[i + 2]] };
+            tri = ClipConvexPolyAxis(tri, true, true, clipMinX);
+            tri = ClipConvexPolyAxis(tri, true, false, clipMaxX);
+            tri = ClipConvexPolyAxis(tri, false, true, clipMinZ);
+            tri = ClipConvexPolyAxis(tri, false, false, clipMaxZ);
+            if (tri.Count < 3) continue;
+
+            int baseIdx = verts.Count;
+            for (int k = 0; k < tri.Count; k++)
+            {
+                Vector2 pt = tri[k];
+                verts.Add(new Vector3(pt.x, yTop, pt.y));
+                norms.Add(Vector3.up);
+                uvs.Add(new Vector2((pt.x - orthoMinX) / spanX, (pt.y - orthoMinZ) / spanZ));
+            }
+            for (int k = 1; k < tri.Count - 1; k++)
+            {
+                // Keep upward-facing (+Y) winding matching CreateExtrudedPolygonMesh
+                tris.Add(baseIdx);
+                tris.Add(baseIdx + k + 1);
+                tris.Add(baseIdx + k);
+            }
+        }
+
+        if (tris.Count == 0) return null;
+
+        var mesh = new Mesh { name = assetName };
+        if (verts.Count > 65000) mesh.indexFormat = UnityEngine.Rendering.IndexFormat.UInt32;
+        mesh.SetVertices(verts);
+        mesh.SetNormals(norms);
+        mesh.SetUVs(0, uvs);
+        mesh.SetTriangles(tris, 0);
+        mesh.RecalculateBounds();
+        mesh.RecalculateTangents();
+
+        string path = $"{MeshDir}/{assetName}.asset";
+        var existing = AssetDatabase.LoadAssetAtPath<Mesh>(path);
+        if (existing != null) AssetDatabase.DeleteAsset(path);
+        AssetDatabase.CreateAsset(mesh, path);
+        return mesh;
+    }
+
+    private static List<Vector2> ClipConvexPolyAxis(List<Vector2> input, bool isX, bool keepGreater, float edge)
+    {
+        var output = new List<Vector2>(input.Count + 2);
+        if (input.Count == 0) return output;
+
+        Vector2 s = input[input.Count - 1];
+        float sVal = isX ? s.x : s.y;
+        bool sInside = keepGreater ? (sVal >= edge) : (sVal <= edge);
+
+        for (int i = 0; i < input.Count; i++)
+        {
+            Vector2 e = input[i];
+            float eVal = isX ? e.x : e.y;
+            bool eInside = keepGreater ? (eVal >= edge) : (eVal <= edge);
+
+            if (eInside)
+            {
+                if (!sInside)
+                {
+                    float denom = (eVal - sVal);
+                    float t = Mathf.Abs(denom) > 1e-6f ? (edge - sVal) / denom : 0f;
+                    output.Add(Vector2.Lerp(s, e, Mathf.Clamp01(t)));
+                }
+                output.Add(e);
+            }
+            else if (sInside)
+            {
+                float denom = (eVal - sVal);
+                float t = Mathf.Abs(denom) > 1e-6f ? (edge - sVal) / denom : 0f;
+                output.Add(Vector2.Lerp(s, e, Mathf.Clamp01(t)));
+            }
+
+            s = e;
+            sVal = eVal;
+            sInside = eInside;
+        }
+        return output;
+    }
+
     private static Mesh CreateExtrudedPolygonMesh(string assetName, List<Pt2> rawPoly, float yBottom, float yTop)
     {
         var poly = new List<Vector2>();
@@ -2913,6 +3179,7 @@ public static class SalouPortBuilder
         mesh.SetTriangles(topTris, 0);
         mesh.SetTriangles(sideTris, 1);
         mesh.RecalculateNormals();
+        mesh.RecalculateTangents();
         mesh.RecalculateBounds();
 
         string meshPath = $"{MeshDir}/{assetName}.asset";
@@ -3001,5 +3268,420 @@ public static class SalouPortBuilder
         float c2 = Cross(c - b, p - b);
         float c3 = Cross(a - c, p - c);
         return c1 >= -1e-6f && c2 >= -1e-6f && c3 >= -1e-6f;
+    }
+
+    // ==================== NAUTICAL PROPS & WORLD-SCALE METRIC UV PASS ====================
+
+    private static GameObject TrySpawnHarborProp(
+        string assetPath,
+        Transform parent,
+        string name,
+        Vector3 pos,
+        float yaw,
+        float targetHeight,
+        float groundY,
+        Dictionary<string, Material> mats,
+        bool disableColliders = false)
+    {
+        var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(assetPath);
+        if (prefab == null) return null;
+
+        var instance = PrefabUtility.InstantiatePrefab(prefab, parent) as GameObject;
+        if (instance == null) instance = UnityEngine.Object.Instantiate(prefab, parent);
+        instance.name = name;
+        instance.transform.position = pos;
+        instance.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+        instance.transform.localScale = Vector3.one;
+
+        var renderers = instance.GetComponentsInChildren<MeshRenderer>(true);
+        if (renderers.Length == 0)
+        {
+            UnityEngine.Object.DestroyImmediate(instance);
+            return null;
+        }
+
+        // Map every material slot strictly to native URP Lit materials (zero pink Standard shader materials!)
+        foreach (var r in renderers)
+        {
+            var srcMats = r.sharedMaterials;
+            var dstMats = new Material[srcMats.Length];
+            for (int m = 0; m < srcMats.Length; m++)
+            {
+                string mn = (srcMats[m] != null ? srcMats[m].name : "").ToLowerInvariant();
+                if (mn.Contains("dark")) dstMats[m] = mats["darkMetal"];
+                else if (mn.Contains("metal") || mn.Contains("chrome") || mn.Contains("steel") || mn.Contains("grey") || mn.Contains("gray")) dstMats[m] = mats["metal"];
+                else if (mn.Contains("blue")) dstMats[m] = mats["blueSign"];
+                else if (mn.Contains("red")) dstMats[m] = mats["redSign"];
+                else if (mn.Contains("yellow")) dstMats[m] = mats["yellow"];
+                else if (mn.Contains("glow") || mn.Contains("lamp")) dstMats[m] = mats["lampGlow"];
+                else if (mn.Contains("wood")) dstMats[m] = mats["wood"];
+                else if (mn.Contains("rope")) dstMats[m] = mats["rope"];
+                else if (mn.Contains("terracotta") || mn.Contains("pot")) dstMats[m] = mats["planterBrown"];
+                else if (mn.Contains("soil") || mn.Contains("dirt")) dstMats[m] = mats["soil"];
+                else if (mn.Contains("trunk") || mn.Contains("bark")) dstMats[m] = mats["trunk"];
+                else if (mn.Contains("leafbright")) dstMats[m] = mats["leafBright"];
+                else if (mn.Contains("leaf") || mn.Contains("bush") || mn.Contains("green")) dstMats[m] = mats["leaf"];
+                else if (mn.Contains("white")) dstMats[m] = mats["white"];
+                else dstMats[m] = mats["darkMetal"];
+            }
+            r.sharedMaterials = dstMats;
+        }
+
+        Bounds b = renderers[0].bounds;
+        for (int i = 1; i < renderers.Length; i++) b.Encapsulate(renderers[i].bounds);
+        if (b.size.y > 0.0001f)
+        {
+            float scale = targetHeight / b.size.y;
+            instance.transform.localScale = Vector3.one * scale;
+            Bounds b2 = renderers[0].bounds;
+            for (int i = 1; i < renderers.Length; i++) b2.Encapsulate(renderers[i].bounds);
+            Vector3 shift = new Vector3(pos.x - b2.center.x, groundY - b2.min.y, pos.z - b2.center.z);
+            instance.transform.position += shift;
+        }
+
+        if (disableColliders)
+        {
+            foreach (var col in instance.GetComponentsInChildren<Collider>(true))
+            {
+                UnityEngine.Object.DestroyImmediate(col);
+            }
+        }
+        return instance;
+    }
+
+    private static void BuildNauticalAndPromenadeProps(Transform parent, Dictionary<string, Material> mats)
+    {
+        var propsRoot = new GameObject("Salou_Nautical_And_Promenade_Props");
+        propsRoot.transform.SetParent(parent);
+
+        // Mirror of audited Lane_Dorimar waypoints for mathematical clearance verification (min >= 3.2m from combat lane!)
+        Vector2[] lanePts =
+        {
+            new Vector2(-83.5f, -203.2f), new Vector2(-64.0f, -209.8f), new Vector2(-30.0f, -214.0f),
+            new Vector2( 10.0f, -214.2f), new Vector2( 34.5f, -211.2f), new Vector2( 47.5f, -208.2f),
+            new Vector2( 53.5f, -203.5f), new Vector2( 56.4f, -194.0f), new Vector2( 55.6f, -172.0f),
+            new Vector2( 49.8f, -138.0f), new Vector2( 43.5f, -104.0f), new Vector2( 38.4f,  -75.5f),
+            new Vector2( 32.0f,  -64.5f), new Vector2( 29.6f,  -54.0f), new Vector2( 29.4f,  -45.0f),
+            new Vector2( 28.0f,  -38.2f), new Vector2( 20.0f,  -38.2f), new Vector2( 16.5f,  -35.8f),
+            new Vector2(  9.5f,  -35.2f), new Vector2(  3.0f,  -36.8f), new Vector2( -2.5f,  -41.5f)
+        };
+
+        string propDir = $"{ImportsDir}/HarborProps";
+        float groundWalk = LandY + 0.055f;
+        float groundAsphalt = LandY + 0.072f;
+
+        // 1. WOODEN PROMENADE BENCHES along curved North Quay facing South over the yachts & sea + SE plaza
+        (Vector3 pos, float yaw)[] benchPlacements =
+        {
+            (new Vector3(-24.5f, groundWalk, -58.2f), 178f),
+            (new Vector3(-11.5f, groundWalk, -57.8f), 182f),
+            (new Vector3(  1.5f, groundWalk, -58.4f), 188f),
+            (new Vector3( 11.2f, groundWalk, -59.2f), 192f),
+            (new Vector3( 45.2f, groundAsphalt, -213.4f), 170f),
+            (new Vector3( 54.0f, groundAsphalt, -210.2f), 156f),
+        };
+        for (int i = 0; i < benchPlacements.Length; i++)
+        {
+            if (!IsClearOfLanesAndClub(benchPlacements[i].pos, lanePts, 3.0f)) continue;
+            TrySpawnHarborProp($"{propDir}/Prop_Salou_HarborBench.fbx", propsRoot.transform, $"Harbor_Bench_{i + 1}",
+                benchPlacements[i].pos, benchPlacements[i].yaw, 0.86f, benchPlacements[i].pos.y, mats);
+        }
+
+        // 2. MODERN MARINA WOOD-AND-STEEL TRASH BINS beside promenade benches & harbor plazas
+        Vector3[] binPlacements =
+        {
+            new Vector3(-22.8f, groundWalk, -58.2f),
+            new Vector3( -9.8f, groundWalk, -57.8f),
+            new Vector3(  3.2f, groundWalk, -58.5f),
+            new Vector3( 14.8f, groundWalk, -59.5f),
+            new Vector3( 36.2f, groundAsphalt, -54.5f),
+            new Vector3( 56.2f, groundAsphalt, -206.8f),
+        };
+        for (int i = 0; i < binPlacements.Length; i++)
+        {
+            if (!IsClearOfLanesAndClub(binPlacements[i], lanePts, 3.0f)) continue;
+            TrySpawnHarborProp($"{propDir}/Prop_Salou_MarinaTrashBin.fbx", propsRoot.transform, $"Harbor_TrashBin_{i + 1}",
+                binPlacements[i], i * 45f, 0.94f, binPlacements[i].y, mats);
+        }
+
+        // 3. POTTED MEDITERRANEAN OLIVE PLANTERS framing the curved North Quay & SE harbor plaza (strictly outside Club Nautic drum!)
+        Vector3[] olivePlacements =
+        {
+            new Vector3(-28.5f, groundWalk, -57.6f),
+            new Vector3(-16.5f, groundWalk, -57.4f),
+            new Vector3( -4.2f, groundWalk, -57.8f),
+            new Vector3(  7.8f, groundWalk, -58.2f),
+            new Vector3( 59.5f, groundAsphalt, -200.5f),
+            new Vector3( 38.2f, groundAsphalt, -214.0f),
+        };
+        for (int i = 0; i < olivePlacements.Length; i++)
+        {
+            if (!IsClearOfLanesAndClub(olivePlacements[i], lanePts, 3.0f)) continue;
+            TrySpawnHarborProp($"{propDir}/Prop_Salou_OlivePlanter.fbx", propsRoot.transform, $"Harbor_OlivePlanter_{i + 1}",
+                olivePlacements[i], i * 57f, 1.88f, olivePlacements[i].y, mats);
+        }
+
+        // 4. RED-AND-WHITE LIFEBUOY EMERGENCY POSTS ("Salvavidas") at key quay safety stations!
+        (Vector3 pos, float yaw)[] lifebuoyPlacements =
+        {
+            (new Vector3(-29.5f, groundWalk, -63.4f), 0f),     // North Quay West
+            (new Vector3(  4.5f, groundWalk, -64.4f), 10f),    // North Quay Center-East
+            (new Vector3( 34.4f, groundWalk, -72.8f), -78f),   // NE Boat Slipway edge
+            (new Vector3( 43.2f, groundWalk, -135.0f), -82f),  // Mid East Quay water edge
+            (new Vector3( 52.6f, groundWalk, -196.2f), -50f),  // Boat Crane safety station (on solid stone quay!)
+            (new Vector3(-86.2f, groundWalk, -198.2f), 185f),  // Gasolinera Nautica fuel dock
+        };
+        for (int i = 0; i < lifebuoyPlacements.Length; i++)
+        {
+            if (!IsClearOfLanesAndClub(lifebuoyPlacements[i].pos, lanePts, 2.8f)) continue;
+            TrySpawnHarborProp($"{propDir}/Prop_Salou_LifebuoyPost.fbx", propsRoot.transform, $"Harbor_LifebuoyPost_{i + 1}",
+                lifebuoyPlacements[i].pos, lifebuoyPlacements[i].yaw, 1.65f, lifebuoyPlacements[i].pos.y, mats);
+        }
+
+        // 5. MARINA ELECTRIC & WATER SERVICE PEDESTALS along East Quay water edge & Southern Espigon inner quay
+        Vector3 eqStart = new Vector3(34.2f, groundWalk, -82.0f);
+        Vector3 eqEnd = new Vector3(52.0f, groundWalk, -184.0f);
+        for (int i = 0; i < 6; i++)
+        {
+            float t = (i + 0.5f) / 6f;
+            Vector3 p = Vector3.Lerp(eqStart, eqEnd, t);
+            if (!IsClearOfLanesAndClub(p, lanePts, 2.8f)) continue;
+            TrySpawnHarborProp($"{propDir}/Prop_Salou_MarinaPedestal.fbx", propsRoot.transform, $"EastQuay_MarinaPedestal_{i + 1}",
+                p, -80f, 1.05f, p.y, mats);
+        }
+        for (int k = 0; k < 4; k++)
+        {
+            float t = (k + 0.5f) / 4f;
+            float ex = Mathf.Lerp(6.0f, -62.0f, t);
+            float ez = Mathf.Lerp(-209.6f, -203.2f, t) - Mathf.Sin(t * Mathf.PI) * 1.6f;
+            Vector3 p = new Vector3(ex, groundWalk, ez);
+            if (!IsClearOfLanesAndClub(p, lanePts, 2.8f)) continue;
+            TrySpawnHarborProp($"{propDir}/Prop_Salou_MarinaPedestal.fbx", propsRoot.transform, $"Espigon_MarinaPedestal_{k + 1}",
+                p, 180f, 1.05f, p.y, mats);
+        }
+
+        // 6. STAINLESS DOCK CLEATS & COILED MOORING ROPES along North Quay, East Quay & Espigon water edges
+        Vector3[] cleatPts =
+        {
+            new Vector3(-31f, groundWalk, -64.1f), new Vector3(-19f, groundWalk, -63.6f),
+            new Vector3( -8f, groundWalk, -63.8f), new Vector3(  3f, groundWalk, -64.8f),
+            new Vector3( 14f, groundWalk, -66.8f), new Vector3( 24f, groundWalk, -69.1f),
+            new Vector3( 36.2f, groundWalk, -96.0f), new Vector3( 41.2f, groundWalk, -124.0f),
+            new Vector3( 46.5f, groundWalk, -154.0f), new Vector3( 51.2f, groundWalk, -180.0f),
+            new Vector3(  2.0f, groundWalk, -209.8f), new Vector3(-22.0f, groundWalk, -209.6f),
+            new Vector3(-48.0f, groundWalk, -206.8f), new Vector3(-72.0f, groundWalk, -202.2f),
+        };
+        for (int i = 0; i < cleatPts.Length; i++)
+        {
+            if (!IsClearOfLanesAndClub(cleatPts[i], lanePts, 2.2f)) continue;
+            TrySpawnHarborProp($"{propDir}/Prop_Salou_DockCleat.fbx", propsRoot.transform, $"Quay_DockCleat_{i + 1}",
+                cleatPts[i], (i >= 6 && i <= 9) ? 80f : 0f, 0.20f, cleatPts[i].y, mats, disableColliders: true);
+            if (i % 2 == 0)
+            {
+                Vector3 ropeOffset = (i >= 6 && i <= 9) ? new Vector3(0.55f, 0f, 0.65f) : new Vector3(0.65f, 0f, 0.45f);
+                TrySpawnHarborProp($"{propDir}/Prop_Salou_CoiledRope.fbx", propsRoot.transform, $"Quay_CoiledRope_{i + 1}",
+                    cleatPts[i] + ropeOffset, i * 41f, 0.20f, cleatPts[i].y, mats, disableColliders: true);
+            }
+        }
+
+        // 7. QUATERNIUS CC0 HARBOR INFRASTRUCTURE: Flush Storm Drains & Cast-Iron Manhole Covers (colliders disabled so zero snagging!)
+        Vector3[] manholePts =
+        {
+            new Vector3(-18.0f, groundWalk, -60.4f),
+            new Vector3(  6.0f, groundWalk, -61.8f),
+            new Vector3( 29.2f, groundAsphalt, -48.0f),
+            new Vector3( 30.8f, groundAsphalt, -24.0f),
+            new Vector3( 44.5f, groundAsphalt, -112.0f),
+            new Vector3( 52.0f, groundAsphalt, -162.0f),
+            new Vector3( 18.0f, groundAsphalt, -212.5f),
+            new Vector3(-38.0f, groundAsphalt, -213.2f),
+        };
+        for (int i = 0; i < manholePts.Length; i++)
+        {
+            TrySpawnHarborProp($"{propDir}/Prop_ManholeCover.fbx", propsRoot.transform, $"Harbor_Manhole_{i + 1}",
+                manholePts[i], i * 30f, 0.045f, manholePts[i].y - 0.008f, mats, disableColliders: true);
+        }
+
+        (Vector3 pos, float yaw)[] drainPts =
+        {
+            (new Vector3(-26.0f, groundWalk, -62.2f), 0f),
+            (new Vector3( -2.0f, groundWalk, -62.8f), 8f),
+            (new Vector3( 26.8f, groundAsphalt, -56.5f), 82f),
+            (new Vector3( 38.2f, groundAsphalt, -92.0f), 80f),
+            (new Vector3( 46.8f, groundAsphalt, -142.0f), 80f),
+            (new Vector3( 53.6f, groundAsphalt, -182.0f), 80f),
+            (new Vector3( -8.0f, groundAsphalt, -211.2f), 2f),
+            (new Vector3(-56.0f, groundAsphalt, -206.8f), -12f),
+        };
+        for (int i = 0; i < drainPts.Length; i++)
+        {
+            TrySpawnHarborProp($"{propDir}/Prop_Drain.fbx", propsRoot.transform, $"Harbor_StormDrain_{i + 1}",
+                drainPts[i].pos, drainPts[i].yaw, 0.04f, drainPts[i].pos.y - 0.006f, mats, disableColliders: true);
+        }
+    }
+
+    private static bool IsClearOfLanesAndClub(Vector3 pos, Vector2[] lanePts, float minLaneDist)
+    {
+        Vector2 p = new Vector2(pos.x, pos.z);
+        // Never intrude into Club Nautic Ø46.5m circular drum or North podium!
+        if (Vector2.Distance(p, new Vector2(-3.7f, -11.0f)) < 27.5f) return false;
+        if (p.x > -29f && p.x < 21f && p.y > 6f && p.y < 48f) return false;
+        // Keep Player_Spawn & Rift_Terraza_Nautic open
+        if (Vector2.Distance(p, new Vector2(-2.5f, -41.5f)) < 4.0f) return false;
+        // Mathematical clearance from every segment of Lane_Dorimar
+        for (int i = 0; i < lanePts.Length - 1; i++)
+        {
+            if (DistPointToSegment2D(p, lanePts[i], lanePts[i + 1]) < minLaneDist)
+                return false;
+        }
+        return true;
+    }
+
+    private static float DistPointToSegment2D(Vector2 p, Vector2 a, Vector2 b)
+    {
+        Vector2 ab = b - a;
+        float lenSq = ab.sqrMagnitude;
+        if (lenSq < 1e-6f) return Vector2.Distance(p, a);
+        float t = Mathf.Clamp01(Vector2.Dot(p - a, ab) / lenSq);
+        return Vector2.Distance(p, a + ab * t);
+    }
+
+    private static void ApplyWorldScaleGroundUVs(Transform[] roots)
+    {
+        string assetPath = $"{MeshDir}/SalouPort_WorldUV_Boxes.asset";
+        var existing = AssetDatabase.LoadAssetAtPath<Mesh>(assetPath);
+        if (existing != null) AssetDatabase.DeleteAsset(assetPath);
+
+        var meshCache = new Dictionary<string, Mesh>();
+        Mesh rootAssetMesh = null;
+        int converted = 0;
+
+        foreach (var root in roots)
+        {
+            if (root == null) continue;
+            foreach (var mf in root.GetComponentsInChildren<MeshFilter>(true))
+            {
+                if (mf.sharedMesh == null || mf.sharedMesh.name != "Cube") continue;
+                var mr = mf.GetComponent<MeshRenderer>();
+                if (mr == null || mr.sharedMaterial == null) continue;
+
+                string mName = mr.sharedMaterial.name;
+                float tileMeters;
+                if (mName == "M_HarborConcrete")
+                {
+                    tileMeters = 10.0f; // Matches SalouPortLandmass top UV scale (0.1 UV/m)
+                }
+                else if (mName == "M_AsphaltRoad" || mName == "M_PierWalkway" || mName == "M_TerraceTiles" ||
+                         mName == "M_StoneSeawall" || mName == "M_PontoonWood" || mName == "M_PergolaWood" ||
+                         mName == "M_CoastalBoulder" || mName == "M_SalouSand" || mName == "M_NauticConcrete" ||
+                         mName == "M_StuccoWhite")
+                {
+                    tileMeters = 5.0f; // Matches CreateExtrudedPolygonMesh side UV scale (0.2 UV/m)
+                }
+                else
+                {
+                    continue;
+                }
+
+                Vector3 s = mf.transform.lossyScale;
+                float qx = Mathf.Max(0.5f, Mathf.Round(Mathf.Abs(s.x) * 2f) * 0.5f);
+                float qy = Mathf.Max(0.25f, Mathf.Round(Mathf.Abs(s.y) * 4f) * 0.25f);
+                float qz = Mathf.Max(0.5f, Mathf.Round(Mathf.Abs(s.z) * 2f) * 0.5f);
+
+                string key = $"UVBox_{tileMeters:F0}_{qx:F1}_{qy:F2}_{qz:F1}";
+                if (!meshCache.TryGetValue(key, out var uvMesh))
+                {
+                    uvMesh = CreateWorldUVUnitCubeMesh(key, qx / tileMeters, qy / tileMeters, qz / tileMeters);
+                    if (rootAssetMesh == null)
+                    {
+                        rootAssetMesh = uvMesh;
+                        AssetDatabase.CreateAsset(rootAssetMesh, assetPath);
+                    }
+                    else
+                    {
+                        AssetDatabase.AddObjectToAsset(uvMesh, rootAssetMesh);
+                    }
+                    meshCache[key] = uvMesh;
+                }
+
+                mf.sharedMesh = uvMesh;
+                converted++;
+            }
+        }
+
+        Debug.Log($"[SalouPortBuilder] Applied world-scale metric UVs + tangents to {converted} harbor ground/wall/pontoon cubes ({meshCache.Count} shared meshes).");
+    }
+
+    private static Mesh CreateWorldUVUnitCubeMesh(string name, float ux, float uy, float uz)
+    {
+        var verts = new Vector3[24]
+        {
+            // Top (+Y)
+            new Vector3(-0.5f,  0.5f, -0.5f), new Vector3(-0.5f,  0.5f,  0.5f),
+            new Vector3( 0.5f,  0.5f,  0.5f), new Vector3( 0.5f,  0.5f, -0.5f),
+            // Bottom (-Y)
+            new Vector3(-0.5f, -0.5f,  0.5f), new Vector3(-0.5f, -0.5f, -0.5f),
+            new Vector3( 0.5f, -0.5f, -0.5f), new Vector3( 0.5f, -0.5f,  0.5f),
+            // Front (-Z)
+            new Vector3(-0.5f, -0.5f, -0.5f), new Vector3(-0.5f,  0.5f, -0.5f),
+            new Vector3( 0.5f,  0.5f, -0.5f), new Vector3( 0.5f, -0.5f, -0.5f),
+            // Back (+Z)
+            new Vector3( 0.5f, -0.5f,  0.5f), new Vector3( 0.5f,  0.5f,  0.5f),
+            new Vector3(-0.5f,  0.5f,  0.5f), new Vector3(-0.5f, -0.5f,  0.5f),
+            // Left (-X)
+            new Vector3(-0.5f, -0.5f,  0.5f), new Vector3(-0.5f,  0.5f,  0.5f),
+            new Vector3(-0.5f,  0.5f, -0.5f), new Vector3(-0.5f, -0.5f, -0.5f),
+            // Right (+X)
+            new Vector3( 0.5f, -0.5f, -0.5f), new Vector3( 0.5f,  0.5f, -0.5f),
+            new Vector3( 0.5f,  0.5f,  0.5f), new Vector3( 0.5f, -0.5f,  0.5f),
+        };
+
+        var normals = new Vector3[24]
+        {
+            Vector3.up, Vector3.up, Vector3.up, Vector3.up,
+            Vector3.down, Vector3.down, Vector3.down, Vector3.down,
+            Vector3.back, Vector3.back, Vector3.back, Vector3.back,
+            Vector3.forward, Vector3.forward, Vector3.forward, Vector3.forward,
+            Vector3.left, Vector3.left, Vector3.left, Vector3.left,
+            Vector3.right, Vector3.right, Vector3.right, Vector3.right,
+        };
+
+        var uvs = new Vector2[24]
+        {
+            // Top (+Y): width X, length Z
+            new Vector2(0f, 0f), new Vector2(0f, uz), new Vector2(ux, uz), new Vector2(ux, 0f),
+            // Bottom (-Y)
+            new Vector2(0f, 0f), new Vector2(0f, uz), new Vector2(ux, uz), new Vector2(ux, 0f),
+            // Front (-Z): width X, height Y
+            new Vector2(0f, 0f), new Vector2(0f, uy), new Vector2(ux, uy), new Vector2(ux, 0f),
+            // Back (+Z)
+            new Vector2(0f, 0f), new Vector2(0f, uy), new Vector2(ux, uy), new Vector2(ux, 0f),
+            // Left (-X): length Z, height Y
+            new Vector2(0f, 0f), new Vector2(0f, uy), new Vector2(uz, uy), new Vector2(uz, 0f),
+            // Right (+X)
+            new Vector2(0f, 0f), new Vector2(0f, uy), new Vector2(uz, uy), new Vector2(uz, 0f),
+        };
+
+        var tris = new int[36];
+        for (int face = 0; face < 6; face++)
+        {
+            int vi = face * 4;
+            int ti = face * 6;
+            tris[ti + 0] = vi + 0;
+            tris[ti + 1] = vi + 1;
+            tris[ti + 2] = vi + 2;
+            tris[ti + 3] = vi + 0;
+            tris[ti + 4] = vi + 2;
+            tris[ti + 5] = vi + 3;
+        }
+
+        var mesh = new Mesh { name = name };
+        mesh.vertices = verts;
+        mesh.normals = normals;
+        mesh.uv = uvs;
+        mesh.triangles = tris;
+        mesh.RecalculateTangents();
+        mesh.RecalculateBounds();
+        return mesh;
     }
 }

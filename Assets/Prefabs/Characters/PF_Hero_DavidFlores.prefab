@@ -1,6 +1,6 @@
 %YAML 1.1
 %TAG !u! tag:unity3d.com,2011:
---- !u!1001 &8214752890501718401
+--- !u!1001 &2411306476135947265
 PrefabInstance:
   m_ObjectHideFlags: 0
   serializedVersion: 2
@@ -70,41 +70,36 @@ PrefabInstance:
     m_AddedComponents:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 2988209352918949613}
+      addedObject: {fileID: 7951855324820679870}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 2770568977114500291}
+      addedObject: {fileID: 3160322401522202043}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 5852198862934396833}
+      addedObject: {fileID: 6720289692840811796}
   m_SourcePrefab: {fileID: 100100000, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
---- !u!4 &1854742478450945342 stripped
-Transform:
-  m_CorrespondingSourceObject: {fileID: -1459742080265712449, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
-  m_PrefabInstance: {fileID: 8214752890501718401}
-  m_PrefabAsset: {fileID: 0}
---- !u!4 &6361274812830016910 stripped
-Transform:
-  m_CorrespondingSourceObject: {fileID: -6176858928909351921, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
-  m_PrefabInstance: {fileID: 8214752890501718401}
-  m_PrefabAsset: {fileID: 0}
---- !u!4 &6482841565658806264 stripped
+--- !u!4 &757073414453430904 stripped
 Transform:
   m_CorrespondingSourceObject: {fileID: -6055366550380276103, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
-  m_PrefabInstance: {fileID: 8214752890501718401}
+  m_PrefabInstance: {fileID: 2411306476135947265}
   m_PrefabAsset: {fileID: 0}
---- !u!1 &9133796933771123920 stripped
+--- !u!4 &806652244052547598 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -6176858928909351921, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
+  m_PrefabInstance: {fileID: 2411306476135947265}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &3294321172629659984 stripped
 GameObject:
   m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
-  m_PrefabInstance: {fileID: 8214752890501718401}
+  m_PrefabInstance: {fileID: 2411306476135947265}
   m_PrefabAsset: {fileID: 0}
---- !u!143 &2988209352918949613
+--- !u!143 &7951855324820679870
 CharacterController:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9133796933771123920}
+  m_GameObject: {fileID: 3294321172629659984}
   m_Material: {fileID: 0}
   m_IncludeLayers:
     serializedVersion: 2
@@ -123,28 +118,28 @@ CharacterController:
   m_SkinWidth: 0.02
   m_MinMoveDistance: 0.001
   m_Center: {x: 0, y: 0.96999997, z: 0}
---- !u!114 &2770568977114500291
+--- !u!114 &3160322401522202043
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9133796933771123920}
+  m_GameObject: {fileID: 3294321172629659984}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: da2ec8e7466c46f4da70f5fc9dec7919, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Characters.WeaponSocketManager
-  rightHandSocket: {fileID: 6482841565658806264}
-  leftHandSocket: {fileID: 6361274812830016910}
-  backSocket: {fileID: 1854742478450945342}
---- !u!114 &5852198862934396833
+  rightHandSocket: {fileID: 757073414453430904}
+  leftHandSocket: {fileID: 806652244052547598}
+  backSocket: {fileID: 5389500579950891198}
+--- !u!114 &6720289692840811796
 MonoBehaviour:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 9133796933771123920}
+  m_GameObject: {fileID: 3294321172629659984}
   m_Enabled: 1
   m_EditorHideFlags: 0
   m_Script: {fileID: 11500000, guid: 00b567ec21852614cb213094cc34de19, type: 3}
@@ -168,3 +163,8 @@ MonoBehaviour:
   dashCooldown: 1.15
   waterRescueY: -0.35
   isLocallyControlled: 1
+--- !u!4 &5389500579950891198 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -1459742080265712449, guid: e90189d1edc90ae48a3f4167581e28e2, type: 3}
+  m_PrefabInstance: {fileID: 2411306476135947265}
+  m_PrefabAsset: {fileID: 0}
