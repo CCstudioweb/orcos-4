@@ -1,0 +1,137 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1001 &4072644110557141327
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8021073000645286948, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 180d99a0e6218744ca08078ad6d33632, type: 2}
+    - target: {fileID: -1818631439629230314, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 6e39702125676d14c93076986a82d626, type: 2}
+    - target: {fileID: -231053230682904124, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 356847064a043c24684e173006b3de65, type: 2}
+    - target: {fileID: 919132149155446097, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: m_Name
+      value: PF_Weapon_GiantCigarette
+      objectReference: {fileID: 0}
+    - target: {fileID: 1643652881089827406, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: f8295f83209608a4c88b76b4ae37b4c5, type: 2}
+    - target: {fileID: 4003301894950984450, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 505680b74f3e5aa4aac4b85525be02a9, type: 2}
+    - target: {fileID: 6131361472718468853, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 4b28810fd4af6194b9ef13144215c3d5, type: 2}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 4901351853083777887}
+  m_SourcePrefab: {fileID: 100100000, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+--- !u!1 &3766585903436620830 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+  m_PrefabInstance: {fileID: 4072644110557141327}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &4901351853083777887
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3766585903436620830}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 195cfa069abf7aa45a8860d2cc25ca00, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Gameplay.GiantCigaretteWeapon
+  weaponDisplayName: Starter Weapon
+  category: 0
+  primaryAbilityName: Attack
+  secondaryAbilityName: Special
+  primaryCooldown: 0.35
+  secondaryCooldown: 2.4
+  gripPositionOffset: {x: 0, y: 0.04, z: 0}
+  gripEulerOffset: {x: 0, y: 0, z: 0}
+  thrustRange: 3.8
+  thrustHalfAngleDegrees: 32
+  thrustDamage: 52
+  thrustKnockback: 9.5
+  thrustUpwardLift: 3.2
+  thrustBurnDps: 12
+  thrustBurnDuration: 4
+  flameConeRange: 8.5
+  flameConeHalfAngleDegrees: 26
+  flameTickInterval: 0.14
+  flameDamagePerTick: 11
+  flamePushback: 3.8
+  flameSlowMultiplier: 0.55
+  flameSlowDuration: 2.2
+  flameBurnDps: 14
+  flameBurnDuration: 3.5
+  manaCostPerSecond: 26
+  minManaToStartChannel: 6
+  tipSocket: {fileID: 6472642680963079688}
+  smokeEmitInterval: 0.18
+  channelVfxInterval: 0.055
+--- !u!4 &6472642680963079688 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: 7014217899125393223, guid: 1546756ae4c15c7449c225c139f51d64, type: 3}
+  m_PrefabInstance: {fileID: 4072644110557141327}
+  m_PrefabAsset: {fileID: 0}

@@ -1,0 +1,23 @@
+using UnityEngine;
+
+namespace Orcos4.Gameplay
+{
+    /// <summary>
+    /// Shared combat interface implemented by both Quaternius wave enemies (EnemyAgent)
+    /// and static practice targets (PracticeEnemyDummy).
+    /// </summary>
+    public interface IDamageableEnemy
+    {
+        Transform EnemyTransform { get; }
+        string DisplayName { get; }
+        float Health { get; }
+        float MaxHealth { get; }
+        float HealthNormalized { get; }
+        bool IsDead { get; }
+        bool IsSlowed { get; }
+        bool IsBurning { get; }
+        void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f);
+        void ApplyContinuousSlow(float slowMultiplier, float duration);
+        void ApplyBurn(float damagePerSecond, float duration);
+    }
+}

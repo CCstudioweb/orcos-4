@@ -1,0 +1,178 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!1001 &6016482356551079036
+PrefabInstance:
+  m_ObjectHideFlags: 0
+  serializedVersion: 2
+  m_Modification:
+    serializedVersion: 3
+    m_TransformParent: {fileID: 0}
+    m_Modifications:
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalPosition.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalPosition.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalPosition.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalRotation.w
+      value: 1
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalRotation.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.x
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.y
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: -8679921383154817045, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalEulerAnglesHint.z
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 919132149155446097, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_Name
+      value: PF_Hero_Vadillo
+      objectReference: {fileID: 0}
+    - target: {fileID: 2070702817100469566, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalRotation.x
+      value: -0.20160785
+      objectReference: {fileID: 0}
+    - target: {fileID: 2070702817100469566, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_LocalRotation.z
+      value: 0.08376712
+      objectReference: {fileID: 0}
+    - target: {fileID: 5866666021909216657, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_Controller
+      value: 
+      objectReference: {fileID: 9100000, guid: 90d8e399d00fc844daeda9c9be6c8d1c, type: 2}
+    - target: {fileID: 5866666021909216657, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_CullingMode
+      value: 0
+      objectReference: {fileID: 0}
+    - target: {fileID: 5866666021909216657, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: m_ApplyRootMotion
+      value: 0
+      objectReference: {fileID: 0}
+    m_RemovedComponents: []
+    m_RemovedGameObjects: []
+    m_AddedGameObjects: []
+    m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 457293806455546743}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 5977076879822498830}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 6488736669301149938}
+  m_SourcePrefab: {fileID: 100100000, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+--- !u!4 &2775942254419097634 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -722557164567892898, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+  m_PrefabInstance: {fileID: 6016482356551079036}
+  m_PrefabAsset: {fileID: 0}
+--- !u!4 &6612861890232329669 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -8594191858750066247, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+  m_PrefabInstance: {fileID: 6016482356551079036}
+  m_PrefabAsset: {fileID: 0}
+--- !u!1 &6899443171607767341 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 919132149155446097, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+  m_PrefabInstance: {fileID: 6016482356551079036}
+  m_PrefabAsset: {fileID: 0}
+--- !u!143 &457293806455546743
+CharacterController:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6899443171607767341}
+  m_Material: {fileID: 0}
+  m_IncludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_ExcludeLayers:
+    serializedVersion: 2
+    m_Bits: 0
+  m_LayerOverridePriority: 0
+  m_ProvidesContacts: 0
+  m_Enabled: 1
+  serializedVersion: 3
+  m_Height: 1.8
+  m_Radius: 0.3
+  m_SlopeLimit: 45
+  m_StepOffset: 0.35
+  m_SkinWidth: 0.02
+  m_MinMoveDistance: 0.001
+  m_Center: {x: 0, y: 0.91999996, z: 0}
+--- !u!114 &5977076879822498830
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6899443171607767341}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: da2ec8e7466c46f4da70f5fc9dec7919, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Characters.WeaponSocketManager
+  rightHandSocket: {fileID: 6612861890232329669}
+  leftHandSocket: {fileID: 2775942254419097634}
+  backSocket: {fileID: 8973200150667073467}
+--- !u!114 &6488736669301149938
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 6899443171607767341}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 00b567ec21852614cb213094cc34de19, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Characters.HeroLocomotionController
+  heroName: Vadillo
+  realHeightMeters: 1.8
+  moveSpeed: 6.6
+  sprintMultiplier: 1.48
+  airControlMultiplier: 0.85
+  rotationSpeed: 14
+  aimRotationSpeed: 24
+  jumpHeight: 1.65
+  gravity: -24
+  fallGravityMultiplier: 1.8
+  jumpCutMultiplier: 1.35
+  coyoteTime: 0.12
+  jumpBufferTime: 0.12
+  dashSpeed: 16.5
+  dashDuration: 0.18
+  dashCooldown: 1.15
+  waterRescueY: -0.35
+  isLocallyControlled: 0
+--- !u!4 &8973200150667073467 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -5766328064696925241, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+  m_PrefabInstance: {fileID: 6016482356551079036}
+  m_PrefabAsset: {fileID: 0}
