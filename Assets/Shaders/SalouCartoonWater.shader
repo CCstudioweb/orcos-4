@@ -7,6 +7,7 @@ Shader "Orcos4/SalouCartoonWater"
         _DeepColor ("Deep Mediterranean", Color) = (0.02, 0.25, 0.49, 1)
         _FoamColor ("Foam Highlight", Color) = (0.94, 0.99, 1.0, 1)
         _SkyTint ("Fresnel Sky Tint", Color) = (0.56, 0.84, 1.0, 1)
+        _WaveHeight ("Wave height", Float) = 0.048
         _WaveScale ("Wave Scale", Float) = 0.15
         _WaveSpeed ("Wave Speed", Float) = 0.62
         _FoamStrength ("Foam Strength", Range(0, 1)) = 0.84
@@ -23,7 +24,10 @@ Shader "Orcos4/SalouCartoonWater"
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_fog
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+            #pragma multi_compile_fragment _ _SHADOWS_SOFT
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
             struct Attributes
             {
@@ -44,6 +48,7 @@ Shader "Orcos4/SalouCartoonWater"
                 half4 _FoamColor;
                 half4 _SkyTint;
                 float _WaveScale;
+                float _WaveHeight;
                 float _WaveSpeed;
                 float _FoamStrength;
                 float _SparkleStrength;
@@ -98,7 +103,7 @@ Shader "Orcos4/SalouCartoonWater"
                 float wA = sin(wp.x * 0.19 + wp.z * 0.14 + t * 1.9);
                 float wB = cos(wp.x * 0.11 - wp.z * 0.23 + t * 1.4);
                 float wC = sin((wp.x - wp.z) * 0.31 + t * 2.3) * 0.35;
-                wp.y += (wA + wB + wC) * 0.048;
+                wp.y += (wA + wB + wC) * _WaveHeight;
                 OUT.worldPos = wp;
                 OUT.positionHCS = TransformWorldToHClip(wp);
                 OUT.fogFactor = ComputeFogFactor(OUT.positionHCS.z);
@@ -111,6 +116,7 @@ Shader "Orcos4/SalouCartoonWater"
                 float t = _Time.y * _WaveSpeed;
 
                 // Dual-layer scrolling organic stylized Mediterranean waves
+                xz += float2(0, .055 * sin(xz.x * 2.4 + t));
                 float2 uv1 = xz * _WaveScale + float2(t * 0.36, t * 0.24);
                 float2 uv2 = xz * (_WaveScale * 1.72) + float2(-t * 0.30, t * 0.33);
                 float n1 = waveFbm(uv1);
@@ -144,31 +150,35 @@ Shader "Orcos4/SalouCartoonWater"
                 baseCol += half3(0.06, 0.16, 0.14) * caustics;
 
                 // Subtle stylized wave bands (crisp Orcs Must Die! 3 readability)
+                baseCol *= half3(.52, .66, .72);
                 float band1 = smoothstep(0.55, 0.62, combined);
                 float band2 = smoothstep(0.68, 0.74, combined);
-                baseCol = lerp(baseCol, baseCol + half3(0.05, 0.12, 0.14), band1 * 0.52);
+                baseCol = lerp(baseCol, baseCol + half3(0.05, 0.12, 0.14), band1 * 0.16);
 
                 // Animated shore & pontoon edge foam ribbons
                 float shoreWave = sin(dShore * 2.2 - t * 3.1 + n1 * 4.2);
-                float innerFoam = (1.0 - smoothstep(1.1, 3.6 + n2 * 1.5, dShore));
-                float outerFoam = (1.0 - smoothstep(3.0, 7.2, dShore)) * smoothstep(0.45, 0.72, shoreWave);
-                float shoreFoam = saturate(innerFoam * 0.90 + outerFoam * 0.50);
+                float innerFoam = (1.0 - smoothstep(0.05, 0.45 + n2 * 0.85, dShore));
+                float outerFoam = (1.0 - smoothstep(0.35, 1.7, dShore)) * smoothstep(0.45, 0.72, shoreWave);
+                float shoreFoam = saturate(innerFoam * 0.44 + outerFoam * 0.22);
 
                 // Soft Fresnel sky reflection + dual-tier sunlit sparkle glints (pairs cleanly with ACES + subtle Bloom)
                 float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
-                float3 waveNormal = normalize(float3((n1 - 0.5) * 0.34, 1.0, (n2 - 0.5) * 0.34));
+                float ripple = valueNoise(xz * float2(1.7, 7.5) + float2(t, -t*1.7)) - .5;
+                float3 waveNormal = normalize(float3((n1 - .5)*.23 + ripple*.14, 1, (n2 - .5)*.26 + ripple*.38));
                 float fresnel = pow(1.0 - saturate(dot(waveNormal, viewDir)), 3.0);
 
-                float3 sunDir = normalize(float3(0.32, 0.72, 0.61));
+                float3 sunDir = normalize(_MainLightPosition.xyz);
                 float3 halfVec = normalize(sunDir + viewDir);
                 float ndh = saturate(dot(waveNormal, halfVec));
                 float specBroad = smoothstep(0.955, 0.985, ndh);
                 float specGlint = smoothstep(0.972, 0.994, ndh) * smoothstep(0.34, 0.62, micro);
 
-                half3 col = lerp(baseCol, _SkyTint.rgb, fresnel * 0.38);
+                half3 col = lerp(baseCol, _SkyTint.rgb, fresnel * 0.64);
                 col = lerp(col, _FoamColor.rgb, saturate((band2 * 0.20 + shoreFoam * 0.78) * _FoamStrength));
                 col += half3(1.0, 0.98, 0.90) * ((specBroad * 0.42 + specGlint * 0.85) * _SparkleStrength);
 
+                float shadow = MainLightRealtimeShadow(TransformWorldToShadowCoord(IN.worldPos));
+                col *= lerp(half3(.39,.55,.64), half3(1,1,1), lerp(shadow,1,GetMainLightShadowFade(IN.worldPos)));
                 col = MixFog(col, IN.fogFactor);
                 return half4(col, 1.0);
             }

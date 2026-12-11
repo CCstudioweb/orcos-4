@@ -42,11 +42,16 @@ namespace Orcos4.Gameplay
         private bool _pivotInitialized;
         private bool _cursorLocked;
         private float _shakeTrauma;
+        private float _clearFraction = 1f;
+        private readonly RaycastHit[] _hits = new RaycastHit[32];
+        private Camera _camera;
+        private HeroLocomotionController _locomotion;
 
         public bool IsCursorLocked => _cursorLocked;
 
         private void Start()
         {
+            _camera = GetComponent<Camera>();
             _currentDistance = distance;
             TryAutoFindTarget();
 
@@ -69,6 +74,7 @@ namespace Orcos4.Gameplay
         public void SetTarget(Transform newTarget, bool snapYawToTarget = false)
         {
             target = newTarget;
+            _locomotion = target != null ? target.GetComponent<HeroLocomotionController>() : null;
             if (target == null) return;
 
             if (snapYawToTarget || !_pivotInitialized)
@@ -93,16 +99,22 @@ namespace Orcos4.Gameplay
 
         public Vector3 GetAimPoint(float maxRange, Transform ignoreRoot)
         {
-            var cam = GetComponent<Camera>();
-            Ray ray = cam != null
-                ? cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f))
+            Ray ray = _camera != null
+                ? _camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f))
                 : new Ray(transform.position, transform.forward);
 
-            RaycastHit[] hits = Physics.RaycastAll(ray, maxRange, ~0, QueryTriggerInteraction.Ignore);
+            int count = Physics.RaycastNonAlloc(ray, _hits, maxRange, ~0, QueryTriggerInteraction.Ignore);
+            // A saturated non-alloc buffer may omit the nearest hit in a crowded wave.
+            var hits = _hits;
+            if (count == hits.Length)
+            {
+                hits = Physics.RaycastAll(ray, maxRange, ~0, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
             float bestDist = maxRange;
             Vector3 bestPoint = ray.origin + ray.direction * maxRange;
 
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var h = hits[i];
                 if (h.collider == null) continue;
@@ -172,7 +184,7 @@ namespace Orcos4.Gameplay
 
             float dt = Time.deltaTime;
             Vector3 desiredPivot = ComputePivotPosition();
-            if (!_pivotInitialized)
+            if (!_pivotInitialized || (desiredPivot - _smoothedPivot).sqrMagnitude > 9f)
             {
                 _smoothedPivot = desiredPivot;
                 _pivotInitialized = true;
@@ -183,40 +195,52 @@ namespace Orcos4.Gameplay
             }
 
             Quaternion orbitRot = Quaternion.Euler(_pitch, _yaw, 0f);
-            Vector3 shoulderWorldOffset = orbitRot * shoulderOffset;
-            Vector3 anchor = _smoothedPivot + shoulderWorldOffset;
-            Vector3 desiredDir = -(orbitRot * Vector3.forward);
+            _currentDistance = Mathf.Lerp(_currentDistance, distance, 1f - Mathf.Exp(-15f * dt));
+            Vector3 end = _smoothedPivot + orbitRot * (shoulderOffset - Vector3.forward * _currentDistance);
 
-            float resolvedDist = distance;
-            RaycastHit[] hits = Physics.SphereCastAll(anchor, collisionRadius, desiredDir, distance, collisionMask, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < hits.Length; i++)
-            {
-                var h = hits[i];
-                if (h.collider == null) continue;
-                if (h.collider.transform.IsChildOf(target)) continue;
-                if (h.collider.GetComponentInParent<IDamageableEnemy>() != null) continue;
-                if (h.collider.GetComponentInParent<MagicBoltProjectile>() != null) continue;
-
-                float hitDist = Mathf.Max(0.75f, h.distance - collisionBuffer);
-                if (hitDist < resolvedDist) resolvedDist = hitDist;
-            }
-
-            _currentDistance = Mathf.Lerp(_currentDistance, resolvedDist, 1f - Mathf.Exp(-20f * dt));
-            Vector3 finalPos = anchor + desiredDir * _currentDistance;
-
-            // Trauma shake
+            // Include the shake in the sweep so a hit can't push the camera through a wall.
             if (_shakeTrauma > 0.001f)
             {
                 float shake = _shakeTrauma * _shakeTrauma * 0.22f;
-                finalPos += new Vector3(
+                end += orbitRot * new Vector3(
                     (Mathf.PerlinNoise(Time.time * 42f, 1.3f) - 0.5f) * 2f * shake,
                     (Mathf.PerlinNoise(2.7f, Time.time * 42f) - 0.5f) * 2f * shake,
                     0f
                 );
             }
 
-            transform.position = finalPos;
-            transform.rotation = orbitRot;
+            // Sweep from the hero, not the offset shoulder. The shoulder itself can be behind a wall.
+            Vector3 arm = end - desiredPivot;
+            float length = arm.magnitude;
+            float clear = length > 0.001f ? ClearArmFraction(desiredPivot, arm / length, length) : 1f;
+            // Retract immediately and ease back out when leaving cover.
+            _clearFraction = Mathf.Min(clear, Mathf.Lerp(_clearFraction, clear, 1f - Mathf.Exp(-10f * dt)));
+            transform.SetPositionAndRotation(desiredPivot + arm * _clearFraction, orbitRot);
+        }
+
+        private float ClearArmFraction(Vector3 origin, Vector3 direction, float length)
+        {
+            int count = Physics.SphereCastNonAlloc(origin, collisionRadius, direction, _hits, length, collisionMask,
+                QueryTriggerInteraction.Ignore);
+            var hits = _hits;
+            if (count == hits.Length)
+            {
+                hits = Physics.SphereCastAll(origin, collisionRadius, direction, length, collisionMask,
+                    QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+
+            float available = length;
+            for (int i = 0; i < count; i++)
+            {
+                var h = hits[i];
+                var collider = h.collider;
+                if (collider == null || collider.transform.IsChildOf(target)) continue;
+                if (collider.GetComponentInParent<IDamageableEnemy>() != null) continue;
+                if (collider.GetComponentInParent<MagicBoltProjectile>() != null) continue;
+                available = Mathf.Min(available, Mathf.Max(0f, h.distance - collisionBuffer));
+            }
+            return available / length;
         }
 
         private Vector3 ComputePivotPosition()
@@ -224,11 +248,10 @@ namespace Orcos4.Gameplay
             float height = defaultPivotHeight;
             if (target != null)
             {
-                var loco = target.GetComponent<HeroLocomotionController>();
-                if (loco != null && loco.realHeightMeters > 0.5f)
-                {
-                    height = loco.realHeightMeters * 0.82f;
-                }
+                if (_locomotion == null || _locomotion.transform != target)
+                    _locomotion = target.GetComponent<HeroLocomotionController>();
+                if (_locomotion != null && _locomotion.realHeightMeters > 0.5f)
+                    height = _locomotion.realHeightMeters * 0.82f;
             }
             return target.position + Vector3.up * height;
         }

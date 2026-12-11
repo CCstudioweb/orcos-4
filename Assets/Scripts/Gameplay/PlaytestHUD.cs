@@ -119,25 +119,52 @@ namespace Orcos4.Gameplay
             public float Age;
             public float Lifetime;
             public bool IsBig;
+            public EnemyAgent Target;
+            public float Damage;
+            public bool IsBurn;
         }
 
         private readonly List<DamagePopup> _damagePopups = new List<DamagePopup>(32);
 
         public void NotifyHitMarker(bool isKill)
         {
+            // A second target in the same area attack must not erase a KO marker.
+            if (!isKill && _hitMarkerKill && _hitMarkerTimer > 0.10f) return;
             _hitMarkerTimer = isKill ? 0.28f : 0.16f;
             _hitMarkerKill = isKill;
         }
 
-        public void SpawnDamagePopup(Vector3 worldPos, float damage, bool isKill, bool isBurn)
+        public void SpawnDamagePopup(Vector3 worldPos, float damage, bool isKill, bool isBurn, EnemyAgent target = null)
         {
-            if (damage < 0.5f) return;
+            if (damage < 0.5f && !isKill) return;
+            // Group fast channel ticks per target, without pooling different enemies' hits.
+            if (target != null)
+            {
+                for (int i = _damagePopups.Count - 1; i >= 0; i--)
+                {
+                    DamagePopup p = _damagePopups[i];
+                    if (p.Target != target || p.IsBurn != isBurn || p.Age > 0.31f) continue;
+                    p.Damage += damage;
+                    p.Text = Mathf.RoundToInt(p.Damage).ToString() + (isKill ? "! KO" : "");
+                    p.IsBig = isKill || p.Damage >= 45f;
+                    if (isKill)
+                    {
+                        p.Color = _colCoral;
+                        p.Lifetime = p.Age + 0.85f;
+                    }
+                    _damagePopups[i] = p;
+                    return;
+                }
+            }
             string txt = isKill ? $"{Mathf.RoundToInt(damage)}! KO" : Mathf.RoundToInt(damage).ToString();
             Color col = isKill ? _colCoral : (isBurn ? _colEmber : _colGold);
             Vector3 jitter = new Vector3(UnityEngine.Random.Range(-0.28f, 0.28f), UnityEngine.Random.Range(0f, 0.22f), UnityEngine.Random.Range(-0.28f, 0.28f));
             _damagePopups.Add(new DamagePopup
             {
                 WorldPos = worldPos + jitter,
+                Target = target,
+                Damage = damage,
+                IsBurn = isBurn,
                 Text = txt,
                 Color = col,
                 Age = 0f,
@@ -344,6 +371,7 @@ namespace Orcos4.Gameplay
 
         private void OnGUI()
         {
+            if (Event.current.type != EventType.Repaint) return;
             EnsureStyles();
 
             DrawEnemyHealthBars();
@@ -600,10 +628,18 @@ namespace Orcos4.Gameplay
             Color wAccent = isCigarette ? _colEmber : (isMagic ? _colTurquoise : _colGold);
             string wGlyph = isCigarette ? "CIG" : (isMagic ? "MAG" : "ESP");
             string wName = isCigarette ? "Cigarrillo" : (isMagic ? "Bastón" : "Espada");
-            string wFooter = isCigarette ? "Winston" : "Arma";
+            string wFooter = weapon == null ? "" : weapon.IsSecondaryChanneling ? "Activo"
+                : weapon.CanSecondary ? "Especial" : $"{weapon.SecondaryCooldownRemaining:F1} s";
 
             Rect wRect = new Rect(startX, y, tileSize, tileSize);
             DrawHotbarTile(wRect, "E", wGlyph, wName, wFooter, !inTrapMode, true, wAccent);
+            if (!inTrapMode && weapon != null && !weapon.CanSecondary)
+            {
+                Rect meter = new Rect(wRect.x + 7f, wRect.yMax - 7f, wRect.width - 14f, 3f);
+                DrawRect(meter, _colNavyDeep);
+                meter.width *= 1f - weapon.SecondaryCooldownNormalized;
+                if (meter.width > 0f) DrawRect(meter, wAccent);
+            }
 
             // Tiles 1..4: Traps [6]..[9] with crisp $100 / $150 / $200 / $125 directly below each tile (exact OMD3!)
             string[] keys = { "6", "7", "8", "9" };
@@ -699,17 +735,21 @@ namespace Orcos4.Gameplay
             bool onScreen = !behind && sx > 60f && sx < Screen.width - 60f && sy > 70f && sy < Screen.height - 90f;
 
             float padX = 88f;
-            float padY = 92f;
+            float padY = 142f;
             float bx = Mathf.Clamp(sx, padX, Screen.width - padX);
             float by = Mathf.Clamp(sy, padY, Screen.height - padY);
             if (behind) by = Screen.height - padY;
 
-            if (onScreen && dist < 24f) return;
+            // Keep the indicator above distant enemies and outside the crosshair.
+            if (onScreen && dist < 44f) return;
+            if (onScreen) by = Mathf.Max(padY, by - 42f);
+            if (Mathf.Abs(bx - Screen.width * 0.5f) < 96f && Mathf.Abs(by - Screen.height * 0.5f) < 36f)
+                by = Screen.height * 0.5f - 52f;
 
             string arrow = bx <= padX + 4f ? "◄ " : (bx >= Screen.width - padX - 4f ? " ►" : "");
             string label = arrow == "◄ "
-                ? $"◄ ORCO {Mathf.RoundToInt(dist)}m"
-                : (arrow == " ►" ? $"ORCO {Mathf.RoundToInt(dist)}m ►" : $"▼ ORCO {Mathf.RoundToInt(dist)}m");
+                ? $"◄ Horda \u00B7 {Mathf.RoundToInt(dist)} m"
+                : (arrow == " ►" ? $"Horda \u00B7 {Mathf.RoundToInt(dist)} m ►" : $"▼ Horda \u00B7 {Mathf.RoundToInt(dist)} m");
 
             Rect badge = new Rect(bx - 74f, by - 14f, 148f, 26f);
             DrawRoundedPanel(badge, new Color(0.58f, 0.12f, 0.11f, 0.92f), _colCoral);
@@ -836,7 +876,8 @@ namespace Orcos4.Gameplay
                     if (sp.z <= 0.5f || sp.z > 55f) continue;
                     float alpha = Mathf.Clamp01(1f - (p.Age / p.Lifetime) * (p.Age / p.Lifetime));
                     GUI.color = new Color(1f, 1f, 1f, alpha);
-                    Rect dr = new Rect(sp.x - 44f, Screen.height - sp.y - 12f, 88f, 24f);
+                    float side = p.IsBurn ? 23f : -12f;
+                    Rect dr = new Rect(sp.x - 44f + side, Screen.height - sp.y - 32f, 88f, 24f);
                     DrawShadowedLabel(dr, p.Text, p.IsBig ? _centerBoldStyle : _smallCenterStyle, p.Color);
                 }
                 GUI.color = prevCol;
@@ -851,17 +892,20 @@ namespace Orcos4.Gameplay
             for (int i = 0; i < _cachedEnemies.Count; i++)
             {
                 var enemy = _cachedEnemies[i];
-                if (enemy == null || enemy.EnemyTransform == null || enemy.IsDead) continue;
+                // The interface bypasses Unity's destroyed-object null check.
+                if (enemy is not MonoBehaviour behaviour || !behaviour || !behaviour.isActiveAndEnabled || enemy.IsDead) continue;
 
-                float yOff = enemy.MaxHealth >= 300f ? 2.75f : 2.10f;
+                float yOff = enemy is EnemyAgent agent ? agent.HealthBarHeight : 2.10f;
                 Vector3 worldPos = enemy.EnemyTransform.position + Vector3.up * yOff;
                 Vector3 screenPos = cam.WorldToScreenPoint(worldPos);
                 if (screenPos.z <= 0.5f || screenPos.z > 44f) continue;
 
                 float sx = screenPos.x;
                 float sy = Screen.height - screenPos.y;
-                float barW = enemy.MaxHealth >= 300f ? 92f : 68f;
-                float barH = 9f;
+                if (sx < -50f || sx > Screen.width + 50f || sy < 0 || sy > Screen.height) continue;
+                float scale = Mathf.Lerp(1f, 0.46f, Mathf.InverseLerp(8f, 44f, screenPos.z));
+                float barW = (enemy.MaxHealth >= 300f ? 92f : 68f) * scale;
+                float barH = Mathf.Round(9f * scale);
 
                 Rect bg = new Rect(sx - barW * 0.5f, sy - barH * 0.5f, barW, barH);
                 DrawRect(bg, _colNavyDeep);

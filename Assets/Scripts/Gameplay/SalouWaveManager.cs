@@ -50,6 +50,7 @@ namespace Orcos4.Gameplay
         private int _harborSplashes;
         private int _enemiesLeftToSpawn;
         private float _spawnTimer;
+        private int _spawnIndex;
 
         private readonly Queue<GameObject> _spawnQueue = new Queue<GameObject>();
         private readonly List<EnemyAgent> _activeEnemies = new List<EnemyAgent>();
@@ -177,6 +178,7 @@ namespace Orcos4.Gameplay
             BuildWaveSpawnQueue(waveNum);
             _enemiesLeftToSpawn = _spawnQueue.Count;
             _spawnTimer = 0.25f;
+            _spawnIndex = 0;
 
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
@@ -279,7 +281,8 @@ namespace Orcos4.Gameplay
             var agent = obj.GetComponent<EnemyAgent>();
             if (agent != null)
             {
-                agent.InitializeRoute(_activeRoute, this);
+                float track = ((_spawnIndex++ % 3) - 1) * 0.78f;
+                agent.InitializeRoute(_activeRoute, this, track);
                 _activeEnemies.Add(agent);
             }
 

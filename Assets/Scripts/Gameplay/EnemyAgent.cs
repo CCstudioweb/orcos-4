@@ -50,6 +50,14 @@ namespace Orcos4.Gameplay
         private float _ragdollTimer;
         private float _stillTimer;
         private float _hitFlashTimer;
+        private float _staggerTimer;
+        private readonly RaycastHit[] _probeHits = new RaycastHit[16];
+        private readonly float[] _detourAngles = { -28f, 28f, -55f, 55f, -85f, 85f };
+        private float _laneOffset;
+
+        public float HealthBarHeight => _col != null
+            ? _col.bounds.max.y - transform.position.y + 0.19f
+            : 2.1f;
         private float _slowTimer;
         private float _slowFactor = 1f;
         private float _burnTimer;
@@ -97,9 +105,10 @@ namespace Orcos4.Gameplay
             if (_waveManager == null) _waveManager = FindAnyObjectByType<SalouWaveManager>();
         }
 
-        public void InitializeRoute(Vector3[] waypoints, SalouWaveManager waveManager)
+        public void InitializeRoute(Vector3[] waypoints, SalouWaveManager waveManager, float laneOffset = 0f)
         {
             _routeWaypoints = waypoints;
+            _laneOffset = Mathf.Clamp(laneOffset, -0.8f, 0.8f);
             _waveManager = waveManager;
             _currentWaypointIndex = (waypoints != null && waypoints.Length > 1) ? 1 : 0;
 
@@ -196,7 +205,7 @@ namespace Orcos4.Gameplay
             if (_hud != null)
             {
                 _hud.NotifyHitMarker(_health <= 0f);
-                _hud.SpawnDamagePopup(transform.position + Vector3.up * 1.85f, damage, _health <= 0f, false);
+                _hud.SpawnDamagePopup(transform.position + Vector3.up * HealthBarHeight, damage, _health <= 0f, false, this);
             }
 
             // Crisp hit-impact spark burst & brief stagger flinch so every hit feels super reactive!
@@ -206,7 +215,8 @@ namespace Orcos4.Gameplay
                 new Color(1.0f, 0.36f, 0.12f),
                 7,
                 5.4f);
-            ApplyContinuousSlow(0.32f, 0.20f);
+            // A short flinch must not inherit the entire duration of tar or frost.
+            _staggerTimer = 0.20f;
 
             Vector3 scaledImpulse = knockbackImpulse * knockbackMultiplier;
             bool shouldLaunch = scaledImpulse.magnitude >= 3.2f || scaledImpulse.y >= 3.0f;
@@ -302,10 +312,11 @@ namespace Orcos4.Gameplay
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
+            _staggerTimer = Mathf.Max(0f, _staggerTimer - dt);
             if (_hitFlashTimer > 0f)
             {
                 _hitFlashTimer = Mathf.Max(0f, _hitFlashTimer - dt);
-                UpdateVisualTint();
+                if (_hitFlashTimer <= 0f) UpdateVisualTint();
             }
 
             if (_slowTimer > 0f)
@@ -397,6 +408,8 @@ namespace Orcos4.Gameplay
                 if (dmg > 0f)
                 {
                     _health = Mathf.Max(0f, _health - dmg);
+                    if (_hud != null)
+                        _hud.SpawnDamagePopup(transform.position + Vector3.up * HealthBarHeight, dmg, _health <= 0f, true, this);
                     if (_health <= 0f)
                     {
                         if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
@@ -413,6 +426,15 @@ namespace Orcos4.Gameplay
                 _burnTickAccum = 0f;
                 UpdateVisualTint();
             }
+        }
+
+        // Keep separate tracks along the quay, converging only at the rift.
+        private Vector3 LaneTarget(int index)
+        {
+            Vector3 point = _routeWaypoints[index];
+            if (index == 0 || index == _routeWaypoints.Length - 1) return point;
+            Vector3 tangent = _routeWaypoints[index + 1] - _routeWaypoints[index - 1];
+            return point + Vector3.Cross(Vector3.up, tangent).normalized * _laneOffset;
         }
 
         private void UpdateMarchAlongLane(float dt)
@@ -448,7 +470,7 @@ namespace Orcos4.Gameplay
                 return;
             }
 
-            Vector3 targetPt = _routeWaypoints[_currentWaypointIndex];
+            Vector3 targetPt = LaneTarget(_currentWaypointIndex);
             Vector3 toTarget = new Vector3(targetPt.x - pos.x, 0f, targetPt.z - pos.z);
             float dist = toTarget.magnitude;
 
@@ -460,7 +482,7 @@ namespace Orcos4.Gameplay
                     ReachRift();
                     return;
                 }
-                targetPt = _routeWaypoints[_currentWaypointIndex];
+                targetPt = LaneTarget(_currentWaypointIndex);
                 toTarget = new Vector3(targetPt.x - pos.x, 0f, targetPt.z - pos.z);
                 dist = toTarget.magnitude;
             }
@@ -491,7 +513,9 @@ namespace Orcos4.Gameplay
                 return;
             }
 
-            float actualSpeed = moveSpeed * (_slowTimer > 0f ? _slowFactor : 1f);
+            float speedFactor = _slowTimer > 0f ? _slowFactor : 1f;
+            if (_staggerTimer > 0f) speedFactor = Mathf.Min(speedFactor, 0.32f);
+            float actualSpeed = moveSpeed * speedFactor;
             float stepDist = actualSpeed * dt;
             Vector3 nextPos = pos + moveDir * stepDist;
 
@@ -503,10 +527,9 @@ namespace Orcos4.Gameplay
             {
                 // Probe fan angles along the pier to stay cleanly on solid concrete!
                 bool foundSafeAngle = false;
-                float[] testAngles = { -28f, 28f, -55f, 55f, -85f, 85f };
-                for (int i = 0; i < testAngles.Length; i++)
+                for (int i = 0; i < _detourAngles.Length; i++)
                 {
-                    Vector3 altDir = Quaternion.Euler(0f, testAngles[i], 0f) * moveDir;
+                    Vector3 altDir = Quaternion.Euler(0f, _detourAngles[i], 0f) * moveDir;
                     Vector3 altNext = pos + altDir * stepDist;
                     Vector3 altProbe = pos + altDir * 0.95f;
                     if (TrySampleSolidGround(altNext, out float altGroundY) && TrySampleSolidGround(altProbe, out _))
@@ -536,7 +559,7 @@ namespace Orcos4.Gameplay
                 transform.rotation = Quaternion.Slerp(transform.rotation, look, 1f - Mathf.Exp(-10f * dt));
             }
 
-            float animSpeedParam = actualSpeed / 3.2f;
+            float animSpeedParam = (nextPos - pos).sqrMagnitude > 0.0000001f ? actualSpeed / 3.2f : 0f;
             SetAnimSpeed(animSpeedParam, dt);
         }
 
@@ -575,15 +598,27 @@ namespace Orcos4.Gameplay
 
         private BarricadeTrap CheckBarricadeInDirection(Vector3 origin, Vector3 dir, float dist)
         {
-            RaycastHit[] hits = Physics.SphereCastAll(origin, 0.35f, dir, dist, ~0, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < hits.Length; i++)
+            var hits = _probeHits;
+            int count = Physics.SphereCastNonAlloc(origin, 0.35f, dir, hits, dist, ~0, QueryTriggerInteraction.Ignore);
+            if (count == hits.Length)
+            {
+                hits = Physics.SphereCastAll(origin, 0.35f, dir, dist, ~0, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
+            BarricadeTrap nearest = null;
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < count; i++)
             {
                 var h = hits[i];
                 if (h.collider == null) continue;
                 var trap = h.collider.GetComponentInParent<BarricadeTrap>();
-                if (trap != null && !trap.IsDestroyed) return trap;
+                if (trap != null && !trap.IsDestroyed && h.distance < best)
+                {
+                    nearest = trap;
+                    best = h.distance;
+                }
             }
-            return null;
+            return nearest;
         }
 
         private bool HasWalkablePierAhead(Vector3 testPos)
@@ -595,15 +630,23 @@ namespace Orcos4.Gameplay
         {
             groundY = 0f;
             float rayStartY = Mathf.Max(transform.position.y, 1.5f) + 2.5f;
-            RaycastHit[] hits = Physics.RaycastAll(new Vector3(xzPos.x, rayStartY, xzPos.z), Vector3.down, 7.0f, ~0, QueryTriggerInteraction.Ignore);
+            var origin = new Vector3(xzPos.x, rayStartY, xzPos.z);
+            var hits = _probeHits;
+            int count = Physics.RaycastNonAlloc(origin, Vector3.down, hits, 7f, ~0, QueryTriggerInteraction.Ignore);
+            if (count == hits.Length)
+            {
+                hits = Physics.RaycastAll(origin, Vector3.down, 7f, ~0, QueryTriggerInteraction.Ignore);
+                count = hits.Length;
+            }
 
             float bestY = float.MinValue;
             bool found = false;
 
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var h = hits[i];
                 if (h.collider == null) continue;
+                if (h.normal.y < 0.55f || h.collider is CharacterController) continue;
                 if (h.collider.transform.IsChildOf(transform)) continue;
                 if (h.collider.GetComponentInParent<IDamageableEnemy>() != null) continue;
                 if (h.collider.GetComponentInParent<BarricadeTrap>() != null) continue;

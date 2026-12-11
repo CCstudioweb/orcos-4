@@ -318,6 +318,7 @@ public static class GameplayTestSetup
         hud.waveManager = waveMgr;
         hud.trapPlacer = placer;
 
+        SalouFinish.Apply();
         EditorSceneManager.MarkSceneDirty(scene);
         EditorSceneManager.SaveScene(scene, PortScenePath);
 

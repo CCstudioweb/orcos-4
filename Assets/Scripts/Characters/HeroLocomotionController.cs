@@ -173,19 +173,20 @@ namespace Orcos4.Characters
 
         private void Update()
         {
-            if (!isLocallyControlled || _cc == null) return;
+            if (!isLocallyControlled || _cc == null || !_cc.enabled) return;
 
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
             var kb = Keyboard.current;
             Vector2 moveInput = ReadMoveInput(kb);
-            bool sprintHeld = kb != null && kb.leftShiftKey.isPressed;
+            bool sprintHeld = kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed);
             bool jumpPressed = kb != null && kb.spaceKey.wasPressedThisFrame;
             bool jumpHeld = kb != null && kb.spaceKey.isPressed;
-            bool dashPressed = kb != null && (kb.leftCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame);
+            bool dashPressed = kb != null && (kb.leftCtrlKey.wasPressedThisFrame || kb.rightCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame);
 
-            Transform cam = Camera.main != null ? Camera.main.transform : null;
+            Camera main = Camera.main;
+            Transform cam = main != null ? main.transform : null;
             Vector3 camForward = cam != null ? Vector3.ProjectOnPlane(cam.forward, Vector3.up) : Vector3.forward;
             if (camForward.sqrMagnitude < 0.001f) camForward = Vector3.forward;
             camForward.Normalize();
@@ -233,6 +234,8 @@ namespace Orcos4.Characters
                 if (_dashDirection.sqrMagnitude < 0.001f) _dashDirection = Vector3.forward;
                 _dashDirection.Normalize();
 
+                // Clear the pre-roll momentum so a sideways dodge never snaps back to the old direction.
+                _lastHorizontalMove = Vector3.zero;
                 _dashTimer = dashDuration;
                 _dashCooldownTimer = dashCooldown;
                 if (_velocity.y < 0f) _velocity.y = 0f;
@@ -242,22 +245,31 @@ namespace Orcos4.Characters
                 }
             }
 
-            // Compute Horizontal Velocity
-            Vector3 horizontal;
-            if (_dashTimer > 0f)
+            // Integrate the roll profile over just the part of the frame spent dodging.
+            // This keeps travel consistent when the last frame crosses the end of the roll.
+            float dashDt = Mathf.Min(dt, _dashTimer);
+            Vector3 displacement = Vector3.zero;
+            if (dashDt > 0f)
             {
-                _dashTimer = Mathf.Max(0f, _dashTimer - dt);
-                float t = dashDuration > 0.001f ? _dashTimer / dashDuration : 0f;
-                float speedCurve = Mathf.Lerp(moveSpeed, dashSpeed, Mathf.Sqrt(t));
-                horizontal = _dashDirection * speedCurve;
+                float start = _dashTimer / dashDuration;
+                _dashTimer -= dashDt;
+                float end = _dashTimer / dashDuration;
+                float boost = (2f / 3f) * dashDuration * (start * Mathf.Sqrt(start) - end * Mathf.Sqrt(end));
+                displacement = _dashDirection * (moveSpeed * dashDt + (dashSpeed - moveSpeed) * boost);
+                if (_dashTimer <= 0f)
+                    _lastHorizontalMove = _dashDirection * (moveSpeed * Mathf.Max(0f, Vector3.Dot(moveDir, _dashDirection)));
             }
-            else
+
+            float moveDt = dt - dashDt;
+            if (moveDt > 0f)
             {
                 float targetSpeed = moveSpeed * (sprintHeld ? sprintMultiplier : 1f);
                 Vector3 desiredHorizontal = moveDir * targetSpeed;
-                float control = grounded ? 18f : 18f * airControlMultiplier;
-                _lastHorizontalMove = Vector3.Lerp(_lastHorizontalMove, desiredHorizontal, 1f - Mathf.Exp(-control * dt));
-                horizontal = _lastHorizontalMove;
+                bool braking = moveDir.sqrMagnitude < 0.01f || Vector3.Dot(moveDir, _lastHorizontalMove) < 0f;
+                float control = grounded ? (braking ? 32f : 20f) : 18f * airControlMultiplier;
+                _lastHorizontalMove = Vector3.Lerp(_lastHorizontalMove, desiredHorizontal, 1f - Mathf.Exp(-control * moveDt));
+                if (_lastHorizontalMove.sqrMagnitude < 0.0004f) _lastHorizontalMove = Vector3.zero;
+                displacement += _lastHorizontalMove * moveDt;
             }
 
             // Jump Execution (Coyote Time + Jump Buffer)
@@ -289,27 +301,25 @@ namespace Orcos4.Characters
                 gravMult = jumpCutMultiplier;
             }
 
-            if (_dashTimer <= 0f)
-            {
-                _velocity.y += gravity * gravMult * dt;
-            }
-            else
-            {
-                _velocity.y += gravity * 0.35f * dt;
-            }
+            float previousY = _velocity.y;
+            _velocity.y += gravity * (gravMult * moveDt + 0.35f * dashDt);
+            displacement.y = 0.5f * (previousY + _velocity.y) * dt;
+            Vector3 oldPosition = transform.position;
+            CollisionFlags flags = _cc.Move(displacement);
+            if ((flags & CollisionFlags.Above) != 0 && _velocity.y > 0f) _velocity.y = 0f;
+            Vector3 actualTravel = transform.position - oldPosition;
+            actualTravel.y = 0f;
 
-            _cc.Move((horizontal + new Vector3(0f, _velocity.y, 0f)) * dt);
-
-            // Facing: Snap toward aim while attacking, otherwise face dash or movement direction
-            if (_aimOverrideTimer > 0f && _aimOverrideDir.sqrMagnitude > 0.001f)
-            {
-                Quaternion aimRot = Quaternion.LookRotation(_aimOverrideDir, Vector3.up);
-                transform.rotation = Quaternion.Slerp(transform.rotation, aimRot, 1f - Mathf.Exp(-aimRotationSpeed * dt));
-            }
-            else if (_dashTimer > 0f && _dashDirection.sqrMagnitude > 0.001f)
+            // Roll toward the dodge, even when a previous attack is still holding the aim pose.
+            if (dashDt > 0f)
             {
                 Quaternion dashRot = Quaternion.LookRotation(_dashDirection, Vector3.up);
                 transform.rotation = Quaternion.Slerp(transform.rotation, dashRot, 1f - Mathf.Exp(-aimRotationSpeed * dt));
+            }
+            else if (_aimOverrideTimer > 0f && _aimOverrideDir.sqrMagnitude > 0.001f)
+            {
+                Quaternion aimRot = Quaternion.LookRotation(_aimOverrideDir, Vector3.up);
+                transform.rotation = Quaternion.Slerp(transform.rotation, aimRot, 1f - Mathf.Exp(-aimRotationSpeed * dt));
             }
             else if (moveDir.sqrMagnitude > 0.01f)
             {
@@ -324,6 +334,8 @@ namespace Orcos4.Characters
                 transform.position = _lastSafeGroundPos + Vector3.up * 0.5f;
                 _velocity = Vector3.zero;
                 _lastHorizontalMove = Vector3.zero;
+                actualTravel = Vector3.zero;
+                _dashTimer = _jumpBufferTimer = _coyoteTimer = _smoothedAnimSpeed = 0f;
                 _cc.enabled = true;
             }
 
@@ -332,11 +344,12 @@ namespace Orcos4.Characters
             {
                 if (_hasSpeedParam)
                 {
-                    float horizSpeed = new Vector3(horizontal.x, 0f, horizontal.z).magnitude;
+                    // Drive footsteps from real displacement, including wall slides and blocked movement.
+                    float horizSpeed = actualTravel.magnitude / dt;
                     float maxSprintSpeed = Mathf.Max(0.1f, moveSpeed * sprintMultiplier);
-                    float targetNorm = _dashTimer > 0f ? 1.0f : Mathf.Clamp01(horizSpeed / maxSprintSpeed);
-                    _smoothedAnimSpeed = Mathf.Lerp(_smoothedAnimSpeed, targetNorm, 1f - Mathf.Exp(-14f * dt));
-                    if (_smoothedAnimSpeed < 0.015f && moveDir.sqrMagnitude < 0.01f) _smoothedAnimSpeed = 0f;
+                    float targetNorm = Mathf.Clamp01(horizSpeed / maxSprintSpeed);
+                    _smoothedAnimSpeed = Mathf.Lerp(_smoothedAnimSpeed, targetNorm, 1f - Mathf.Exp(-(targetNorm < _smoothedAnimSpeed ? 23f : 16f) * dt));
+                    if (_smoothedAnimSpeed < 0.015f && targetNorm < 0.01f) _smoothedAnimSpeed = 0f;
                     _animator.SetFloat(_speedHash, _smoothedAnimSpeed);
                 }
 
