@@ -51,6 +51,13 @@ namespace Orcos4.Gameplay
         private int _activeBarricadeCount;
         private float _barricadeCountRefreshTimer;
         private bool _barricadeCapReached;
+        private readonly RaycastHit[] _placementHits = new RaycastHit[48];
+        private readonly RaycastHit[] _sellHits = new RaycastHit[32];
+        private readonly Collider[] _nearby = new Collider[96];
+        private string _placementHint;
+        public string PlacementHint => _placementHint;
+        public bool ValidPlacement => _hasValidPlacement;
+        public bool GhostVisible => _ghostRoot && _ghostRoot.activeSelf;
 
         public bool IsInPlacementMode => _inPlacementMode;
         public int SelectedSlot => _selectedSlot;
@@ -157,7 +164,20 @@ namespace Orcos4.Gameplay
 
         private void HandleRemoteTrapPlaced(CoopTrapEventPayload evt)
         {
+            if (!_coop || !_coop.IsHost || !waveManager ||
+                waveManager.State == MatchState.Defeat || waveManager.State == MatchState.Victory) return;
+            if (evt.sellId > 0)
+            {
+                var trap = waveManager.FindPlacedTrap(evt.sellId);
+                if (trap) SellPlacedTrap(trap);
+                return;
+            }
             Vector3 pos = new Vector3(evt.x, evt.y, evt.z);
+            if (!float.IsFinite(pos.x) || !float.IsFinite(pos.y) || !float.IsFinite(pos.z) ||
+                !float.IsFinite(evt.yaw) || pos.y < minGroundY) return;
+            if (!Physics.Raycast(pos + Vector3.up * .32f, Vector3.down, out var surface, .61f,
+                ~0, QueryTriggerInteraction.Ignore) || surface.normal.y < .85f) return;
+            if (evt.slot == 0 && _pathfinder && !_pathfinder.CanPlaceBarricadeAt(pos, Quaternion.Euler(0,evt.yaw,0))) return;
             SpawnNetworkedTrap(evt.slot, pos, evt.yaw, true);
         }
 
@@ -168,7 +188,7 @@ namespace Orcos4.Gameplay
             if (OverlapsExistingTrap(pos, 1.15f)) return null;
             if (slot == 0 && RefreshBarricadeCount() >= MaxBarricadeCount) return null;
 
-            if (spendGoldOnHost && waveManager != null && (_coop == null || _coop.IsHost))
+            if (spendGoldOnHost && waveManager != null && (_coop == null || !_coop.IsRemoteClient))
             {
                 int cost = GetTrapCost(slot);
                 if (!waveManager.TrySpendGold(cost)) return null;
@@ -198,6 +218,8 @@ namespace Orcos4.Gameplay
         public void ExitPlacementMode()
         {
             _inPlacementMode = false;
+            _hasValidPlacement = false;
+            _placementHint = string.Empty;
             if (_ghostRoot != null) _ghostRoot.SetActive(false);
         }
 
@@ -250,7 +272,13 @@ namespace Orcos4.Gameplay
 
             var kb = Keyboard.current;
             var mouse = Mouse.current;
-            if (kb == null) return;
+            // The virtual buttons also need an updated preview on keyboard-free devices.
+            if (kb == null)
+            {
+                UpdateAimedTrapForSell();
+                if (_inPlacementMode) UpdateGhostPlacement();
+                return;
+            }
 
             // Keys 6-9 enter/switch Trap Placement Mode
             if (kb.digit6Key.wasPressedThisFrame || kb.numpad6Key.wasPressedThisFrame) SelectTrapSlot(0);
@@ -308,13 +336,14 @@ namespace Orcos4.Gameplay
                 : null;
 
             Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            RaycastHit[] hits = Physics.RaycastAll(ray, maxPlaceRange, ~0, QueryTriggerInteraction.Ignore);
+            var hits = _placementHits;
+            int hitCount = Physics.RaycastNonAlloc(ray, hits, maxPlaceRange, ~0, QueryTriggerInteraction.Ignore);
 
             bool foundGround = false;
             float bestDist = float.MaxValue;
             RaycastHit bestHit = default;
 
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < hitCount; i++)
             {
                 var h = hits[i];
                 if (h.collider == null) continue;
@@ -333,6 +362,7 @@ namespace Orcos4.Gameplay
 
             if (!foundGround)
             {
+                _placementHint = "Apunta al suelo dentro del alcance";
                 _hasValidPlacement = false;
                 _ghostRoot.SetActive(false);
                 return;
@@ -359,7 +389,8 @@ namespace Orcos4.Gameplay
             _ghostRoot.transform.position = _snappedPos;
             _ghostRoot.transform.rotation = rot;
 
-            bool flatAndDry = bestHit.normal.y > 0.85f && gy > minGroundY;
+            bool flatAndDry = bestHit.normal.y > .85f && gy > minGroundY && snapHit.collider != null &&
+                snapHit.normal.y > .85f && Mathf.Abs(gy - bestHit.point.y) < .42f;
             bool clearOfOtherTraps = !OverlapsExistingTrap(_snappedPos, 1.35f);
             bool clearOfHero = heroTf == null || Vector3.Distance(new Vector3(heroTf.position.x, 0f, heroTf.position.z), new Vector3(gx, 0f, gz)) > (_selectedSlot == 0 ? 1.45f : 0.4f);
             int cost = GetTrapCost(_selectedSlot);
@@ -388,6 +419,13 @@ namespace Orcos4.Gameplay
 
             _hasValidPlacement = flatAndDry && clearOfOtherTraps && clearOfHero && canAfford && pathStaysOpen && underBarricadeCap;
 
+            _placementHint = !flatAndDry ? "Busca terreno llano y seco" :
+                !clearOfHero ? "Aléjate un paso" :
+                !clearOfOtherTraps ? "Casilla ocupada" :
+                !underBarricadeCap ? "Límite de barricadas" :
+                !pathStaysOpen ? "Deja un paso hacia la grieta" :
+                !canAfford ? $"Faltan {cost - waveManager.Gold} de oro" : GetTrapName(_selectedSlot);
+
             Color tint = _hasValidPlacement
                 ? new Color(0.18f, 0.95f, 0.44f, 0.48f)
                 : new Color(0.96f, 0.22f, 0.22f, 0.52f);
@@ -400,16 +438,16 @@ namespace Orcos4.Gameplay
 
         private bool OverlapsExistingTrap(Vector3 pos, float minSpacing)
         {
-            TrapBase[] existing = FindObjectsByType<TrapBase>();
-            for (int i = 0; i < existing.Length; i++)
+            int count = Physics.OverlapBoxNonAlloc(pos + Vector3.up * .45f, new Vector3(minSpacing, 1, minSpacing),
+                _nearby, Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+            for (int i = 0; i < count; ++i)
             {
-                var t = existing[i];
-                if (t == null) continue;
-                Vector3 a = new Vector3(t.transform.position.x, 0f, t.transform.position.z);
-                Vector3 b = new Vector3(pos.x, 0f, pos.z);
-                if (Vector3.Distance(a, b) < minSpacing) return true;
+                var trap = _nearby[i].GetComponentInParent<TrapBase>();
+                if (!trap) continue;
+                var delta = trap.transform.position - pos;
+                if (delta.x * delta.x + delta.z * delta.z < minSpacing * minSpacing) return true;
             }
-            return false;
+            return count == _nearby.Length;
         }
 
         private void TryPlaceSelectedTrap()
@@ -441,39 +479,15 @@ namespace Orcos4.Gameplay
                 return;
             }
 
-            GameObject prefab = GetTrapPrefab(_selectedSlot);
-            if (prefab == null) return;
-
-            int cost = GetTrapCost(_selectedSlot);
-            if (waveManager != null && !waveManager.TrySpendGold(cost))
-            {
-                return;
-            }
-
-            GameObject placed = Instantiate(prefab, _snappedPos, Quaternion.Euler(0f, _rotationYaw, 0f));
-            placed.name = $"PlayerTrap_{GetTrapName(_selectedSlot)}";
-            var trap = placed.GetComponent<TrapBase>();
-            if (trap != null)
-            {
-                trap.isSampleTrap = false;
-                trap.OnPlaced();
-            }
-
-            if (waveManager != null)
-            {
-                waveManager.RegisterPlayerPlacedTrap(placed);
-            }
-            if (_selectedSlot == 0)
-            {
-                RefreshBarricadeCount();
-                _lastPathCheckYaw = -999f;
-                if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
-                if (_pathfinder != null) _pathfinder.RefreshBarricadesAndRoutes(true);
-            }
-            if (_coop != null && _coop.IsInRoom)
+            if (_coop && _coop.IsRemoteClient)
             {
                 _coop.QueueTrapPlacedEvent(_selectedSlot, _snappedPos, _rotationYaw);
             }
+            else
+            {
+                SpawnNetworkedTrap(_selectedSlot, _snappedPos, _rotationYaw, true);
+            }
+            _lastPathCheckYaw = -999f;
         }
 
         private void UpdateAimedTrapForSell()
@@ -483,14 +497,15 @@ namespace Orcos4.Gameplay
             if (cam == null) return;
 
             Ray ray = cam.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f));
-            RaycastHit[] hits = Physics.RaycastAll(ray, maxPlaceRange, ~0, QueryTriggerInteraction.Ignore);
+            var hits = _sellHits;
+            int hitCount = Physics.RaycastNonAlloc(ray, hits, maxPlaceRange, ~0, QueryTriggerInteraction.Ignore);
             float bestDist = float.MaxValue;
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < hitCount; i++)
             {
                 var h = hits[i];
                 if (h.collider == null) continue;
                 var trap = h.collider.GetComponentInParent<TrapBase>();
-                if (trap != null && h.distance < bestDist)
+                if (trap != null && !trap.isSampleTrap && h.distance < bestDist)
                 {
                     bestDist = h.distance;
                     _aimedSellTrap = trap;
@@ -498,14 +513,25 @@ namespace Orcos4.Gameplay
             }
         }
 
-        private void SellAimedTrap()
+        public void SellAimedTrap()
         {
-            if (_aimedSellTrap == null) return;
-            string soldName = _aimedSellTrap.trapName;
-            var soldBarricade = _aimedSellTrap as BarricadeTrap;
-            int refund = _aimedSellTrap.Sell();
+            if (!_aimedSellTrap) return;
+            var trap = _aimedSellTrap;
             _aimedSellTrap = null;
+            if (_coop && _coop.IsRemoteClient)
+            {
+                _coop.RequestTrapSale(trap.NetworkId);
+                return;
+            }
+            SellPlacedTrap(trap);
+        }
 
+        private void SellPlacedTrap(TrapBase trap)
+        {
+            if (!trap || trap.isSampleTrap || !trap.isActiveAndEnabled) return;
+            string soldName = trap.trapName;
+            var soldBarricade = trap as BarricadeTrap;
+            int refund = trap.Sell();
             if (soldBarricade != null)
             {
                 RefreshBarricadeCount();

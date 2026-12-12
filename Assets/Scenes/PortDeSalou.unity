@@ -385720,6 +385720,7 @@ MonoBehaviour:
   puglinGoblinPrefab: {fileID: 164492006076894111, guid: cb1673cbda67b7547a88ab5785cb88a4, type: 3}
   orcWarriorPrefab: {fileID: 4604715770238285662, guid: 6a7cc0da03be7df47847e00ec23bfc81, type: 3}
   orcBrutePrefab: {fileID: 3523475943779671664, guid: f1d78ff13e5c7d94ba03485b4526725d, type: 3}
+  managerPrefab: {fileID: 7882119459205591373, guid: 66aa0b2cc0dabba46a1151e9ebce0640, type: 3}
   startingGold: 700
   maxRiftHealth: 20
   allReadyCountdownSeconds: 3

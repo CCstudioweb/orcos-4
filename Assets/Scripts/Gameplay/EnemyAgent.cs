@@ -234,7 +234,7 @@ namespace Orcos4.Gameplay
             {
                 isBoss = true;
                 isHeavy = true;
-                displayName = string.IsNullOrWhiteSpace(bossDisplayName) ? "Jordi Uget" : bossDisplayName;
+                displayName = string.IsNullOrWhiteSpace(bossDisplayName) ? SalouWaveManager.BossTitle : bossDisplayName;
                 maxHealth = Mathf.Max(1f, 1800f * hpMult);
                 _health = maxHealth;
                 moveSpeed = Mathf.Max(2.6f, (_baseMoveSpeed * spdMult) * 0.88f);
@@ -671,6 +671,7 @@ namespace Orcos4.Gameplay
 
             if (isRemoteControlled)
             {
+                if (isBoss && !_isDead) UpdateBossAuraAndWarCry(dt);
                 if (_hitFlashTimer > 0f)
                 {
                     _hitFlashTimer = Mathf.Max(0f, _hitFlashTimer - dt);
@@ -1202,7 +1203,7 @@ namespace Orcos4.Gameplay
             var outerGo = new GameObject("BossAura_OuterRing");
             outerGo.transform.SetParent(_bossAuraRoot, false);
             outerGo.transform.localPosition = new Vector3(0f, 0.06f, 0f);
-            _bossOuterRingMesh = CreateFlatRingMesh(0.95f, 1.32f, 32);
+            _bossOuterRingMesh = CreateFlatRingMesh(.81f, .872f, 96);
             outerGo.AddComponent<MeshFilter>().sharedMesh = _bossOuterRingMesh;
             var outerMr = outerGo.AddComponent<MeshRenderer>();
             outerMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -1215,7 +1216,7 @@ namespace Orcos4.Gameplay
             var innerGo = new GameObject("BossAura_InnerGoldRing");
             innerGo.transform.SetParent(_bossAuraRoot, false);
             innerGo.transform.localPosition = new Vector3(0f, 0.08f, 0f);
-            _bossInnerRingMesh = CreateFlatRingMesh(0.68f, 0.84f, 24);
+            _bossInnerRingMesh = CreateFlatRingMesh(.715f, .74f, 72);
             innerGo.AddComponent<MeshFilter>().sharedMesh = _bossInnerRingMesh;
             var innerMr = innerGo.AddComponent<MeshRenderer>();
             innerMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
@@ -1265,11 +1266,13 @@ namespace Orcos4.Gameplay
                 float c = Mathf.Cos(ang);
                 float s = Mathf.Sin(ang);
 
-                verts[i * 2] = new Vector3(c * innerRadius, 0f, s * innerRadius);
+                float inner = i % 12 == 0 ? innerRadius - .078f : innerRadius;
+                verts[i * 2] = new Vector3(c * inner, 0f, s * inner);
                 verts[i * 2 + 1] = new Vector3(c * outerRadius, 0f, s * outerRadius);
                 uvs[i * 2] = new Vector2(frac, 0f);
                 uvs[i * 2 + 1] = new Vector2(frac, 1f);
 
+                if (i % 12 == 6) continue;
                 int next = (i + 1) % segs;
                 int t = i * 6;
                 tris[t + 0] = i * 2;

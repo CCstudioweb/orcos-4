@@ -171,6 +171,10 @@ namespace Orcos4.Multiplayer
     {
         public int wave;
         public string matchState;
+        public int revision;
+        public int difficulty;
+        public int votes;
+        public int splashes;
         public int riftHealth;
         public int gold;
         public float prepTimer;
@@ -191,6 +195,7 @@ namespace Orcos4.Multiplayer
         public float yaw;
         public float hp;
         public float maxHp;
+        public bool boss;
         public bool burning;
         public bool slowed;
         public bool dead;
@@ -199,6 +204,9 @@ namespace Orcos4.Multiplayer
     [Serializable]
     public struct CoopTrapSnapshot
     {
+        public float hp;
+        public float maxHp;
+        public float remaining;
         public int id;
         public int slot;
         public float x;
@@ -228,6 +236,7 @@ namespace Orcos4.Multiplayer
     [Serializable]
     public struct CoopTrapEventPayload
     {
+        public int sellId;
         public int slot;
         public float x;
         public float y;

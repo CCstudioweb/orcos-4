@@ -43,14 +43,6 @@ namespace Orcos4.Multiplayer
             "Piti Fuego",
             "Arcano"
         };
-        private readonly string[] _heroPassives =
-        {
-            "Capitán del Puerto (+15% oro por bajas)",
-            "Muralla del Nàutic (+Empuje Espada y daño a Brutos)",
-            "Combo de las 3 N (+Velocidad y ritmo de combate)",
-            "Calada Winston (-Maná Llamarada y +Quemadura)",
-            "Maestro de la Grieta (+Maná máx. y regeneración)"
-        };
         // Display order in Lobby Character Selector: Nacho FIRST by default!
         private readonly int[] _heroDisplayOrder = { 2, 0, 1, 3, 4 };
         private readonly Texture2D[] _heroPortraits = new Texture2D[5];
@@ -250,6 +242,8 @@ namespace Orcos4.Multiplayer
         public void SetLobbyOpen(bool open)
         {
             if (coopManager == null) return;
+            if (!open && squadSwitcher != null && squadSwitcher.ActiveHeroIndex != _selectedHeroIndex)
+                squadSwitcher.TrySwitchToIndex(_selectedHeroIndex);
             coopManager.IsLobbyOpen = open;
             _wasLobbyOpenLastFrame = open;
             _isTypingInTextField = false;
@@ -587,14 +581,14 @@ namespace Orcos4.Multiplayer
             }
 
             // Selected Hero Unique Passive Strip cleanly tucked at the bottom of the Hero card panel
-            int safeHeroIdx = Mathf.Clamp(_selectedHeroIndex, 0, _heroPassives.Length - 1);
+            int safeHeroIdx = Mathf.Clamp(_selectedHeroIndex, 0, _heroLabels.Length - 1);
             Rect passiveRect = new Rect(identityBox.x + 10f, identityBox.yMax - passiveStripH - 4f, identityBox.width - 20f, passiveStripH);
             DrawSolidRect(passiveRect, new Color(0.01f, 0.06f, 0.13f, 0.88f));
             DrawSolidRect(new Rect(passiveRect.x, passiveRect.y, 3f, passiveRect.height), _colGold);
             _passiveStyle.fontSize = compact ? 10 : 11;
             GUI.Label(
                 new Rect(passiveRect.x + 8f, passiveRect.y, passiveRect.width - 12f, passiveRect.height),
-                $"PASIVA · {_heroLabels[safeHeroIdx].ToUpperInvariant()}: {_heroPassives[safeHeroIdx]}",
+                $"PASIVA · {_heroLabels[safeHeroIdx].ToUpperInvariant()}: {HeroCombatAndLoadout.GetPassiveNameForHero(safeHeroIdx)} · {HeroCombatAndLoadout.GetPassiveShortDescForHero(safeHeroIdx)}",
                 _passiveStyle);
 
             curY += identityH + (compactH ? 6f : 8f);

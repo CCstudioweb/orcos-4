@@ -26,6 +26,8 @@ namespace Orcos4.Gameplay
         public GameObject puglinGoblinPrefab;
         public GameObject orcWarriorPrefab;
         public GameObject orcBrutePrefab;
+        public GameObject managerPrefab;
+        public const string BossTitle = "Jordi Uget — Gerente del Náutico";
 
         [Header("Match Rules")]
         public int startingGold = 550;
@@ -69,7 +71,7 @@ namespace Orcos4.Gameplay
 
         private readonly Queue<SpawnOrder> _spawnQueue = new Queue<SpawnOrder>();
         private readonly List<EnemyAgent> _activeEnemies = new List<EnemyAgent>();
-        private readonly List<GameObject> _playerPlacedTraps = new List<GameObject>();
+        private readonly List<TrapBase> _playerPlacedTraps = new();
 
         private Vector3[] _activeRoute;
         private SalouPortPathfinder _pathfinder;
@@ -119,7 +121,7 @@ namespace Orcos4.Gameplay
         public int TotalWaves => totalWaves;
         public float PrepTimeRemaining => _prepCountdownActive ? Mathf.Max(0f, _prepTimer) : 0f;
         public bool IsPrepCountdownActive => _state == MatchState.Prep && _prepCountdownActive;
-        public int ReadyPlayersCount => _readyPlayerIds.Count;
+        public int ReadyPlayersCount => _coop != null && _coop.IsRemoteClient ? _guestVotes : _readyPlayerIds.Count;
         public int ActiveTeamSize => GetActiveCoopPlayerMultiplier();
         public bool HasLocalVotedReady => _localVotedReady;
         public int TotalKills => _totalKills;
@@ -151,6 +153,7 @@ namespace Orcos4.Gameplay
                 _coop.OnRemoteEnemyHitReceived -= HandleRemoteEnemyHit;
                 _coop.OnRemoteStartWaveReceived -= HandleRemoteStartWave;
                 _coop.OnRemoteRestartMatchReceived -= HandleRemoteRestartMatch;
+                _coop.OnLeftRemoteRoom -= LeaveGuestMatch;
             }
         }
 
@@ -165,10 +168,12 @@ namespace Orcos4.Gameplay
             _coop.OnRemoteEnemyHitReceived += HandleRemoteEnemyHit;
             _coop.OnRemoteStartWaveReceived += HandleRemoteStartWave;
             _coop.OnRemoteRestartMatchReceived += HandleRemoteRestartMatch;
+            _coop.OnLeftRemoteRoom += LeaveGuestMatch;
         }
 
         public void SetDifficulty(SalouDifficulty diff)
         {
+            if (_matchStarted || (_coop && _coop.IsRemoteClient)) return;
             _currentDifficulty = diff;
             if (!_matchStarted)
             {
@@ -206,6 +211,11 @@ namespace Orcos4.Gameplay
         {
             if (_matchStarted) return;
             _matchStarted = true;
+            if (_coop && _coop.IsRemoteClient)
+            {
+                if (!_hasPlayedMatchIntro) { _hasPlayedMatchIntro = true; PlayMatchIntroVoice(); }
+                return;
+            }
             _prepCountdownActive = false;
             _prepTimer = -1f;
             _readyPlayerIds.Clear();
@@ -219,6 +229,11 @@ namespace Orcos4.Gameplay
 
         public void RestartMatch()
         {
+            if (_coop && _coop.IsRemoteClient) return;
+            if (!_placer) _placer = FindAnyObjectByType<TrapPlacerController>();
+            if (_placer) _placer.ExitPlacementMode();
+            if (!_squadSwitcher) _squadSwitcher = FindAnyObjectByType<HeroSquadSwitcher>();
+            if (_squadSwitcher) _squadSwitcher.ResetForMatch();
             _hasPlayedMatchIntro = false;
             StartFreshMatch();
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
@@ -242,17 +257,111 @@ namespace Orcos4.Gameplay
             _gold += amount;
         }
 
+        private int _nextTrapId = 1;
+        private int _snapshotRevision;
+        private int _guestVotes;
+        private int _lastHostRevision;
+        private string _lastHostId;
+        private TrapPlacerController _placer;
+        private readonly Dictionary<int, TrapBase> _mirrors = new();
+        private readonly HashSet<int> _trapIds = new();
+        private readonly List<int> _oldTrapIds = new();
+
+        internal TrapBase FindPlacedTrap(int id)
+        {
+            if (id <= 0) return null;
+            foreach (var t in _playerPlacedTraps)
+                if (t != null && t.isActiveAndEnabled && t.NetworkId == id) return t;
+            return null;
+        }
+
         public void RegisterPlayerPlacedTrap(GameObject trapObj)
         {
-            if (trapObj != null)
+            if (!trapObj || !trapObj.TryGetComponent<TrapBase>(out var trap)) return;
+            if (trap.NetworkId == 0) trap.NetworkId = _nextTrapId++;
+            _playerPlacedTraps.Add(trap);
+        }
+
+        private CoopTrapSnapshot[] CaptureTraps()
+        {
+            _playerPlacedTraps.RemoveAll(t => t == null || !t.isActiveAndEnabled);
+            if (_playerPlacedTraps.Count == 0) return Array.Empty<CoopTrapSnapshot>();
+            var result = new CoopTrapSnapshot[_playerPlacedTraps.Count];
+            for (int i = 0; i < result.Length; ++i)
             {
-                _playerPlacedTraps.Add(trapObj);
+                var t = _playerPlacedTraps[i];
+                var p = t.transform.position;
+                var wall = t as BarricadeTrap;
+                result[i] = new CoopTrapSnapshot {
+                    id = t.NetworkId, slot = (int)t.trapKind,
+                    x = p.x, y = p.y, z = p.z, yaw = t.transform.eulerAngles.y,
+                    hp = wall ? wall.Health : 0f, maxHp = wall ? wall.maxHealth : 0f,
+                    remaining = (float)Math.Round(t.CooldownRemaining, 2)
+                };
             }
+            return result;
+        }
+
+        private void MirrorTraps(CoopTrapSnapshot[] traps)
+        {
+            if (traps == null) return;
+            if (!_placer) _placer = FindAnyObjectByType<TrapPlacerController>();
+            if (!_placer) return;
+            _trapIds.Clear();
+            bool changed = false;
+            foreach (var entry in traps)
+            {
+                if (entry.id <= 0 || !_trapIds.Add(entry.id)) continue;
+                if (!_mirrors.TryGetValue(entry.id, out var trap) || !trap)
+                {
+                    var pf = _placer.GetTrapPrefab(entry.slot);
+                    if (!pf) continue;
+                    var obj = Instantiate(pf, new Vector3(entry.x, entry.y, entry.z), Quaternion.Euler(0, entry.yaw, 0));
+                    trap = obj.GetComponent<TrapBase>();
+                    if (!trap) { Destroy(obj); continue; }
+                    trap.isSampleTrap = false;
+                    trap.NetworkId = entry.id;
+                    _nextTrapId = Mathf.Max(entry.id + 1, _nextTrapId);
+                    _mirrors[entry.id] = trap;
+                    RegisterPlayerPlacedTrap(obj);
+                    changed = true;
+                }
+                trap.SetRemoteState(entry);
+            }
+            _oldTrapIds.Clear();
+            foreach (var pair in _mirrors)
+                if (!_trapIds.Contains(pair.Key)) _oldTrapIds.Add(pair.Key);
+            foreach (int id in _oldTrapIds)
+            {
+                var trap = _mirrors[id];
+                _mirrors.Remove(id);
+                _playerPlacedTraps.Remove(trap);
+                if (trap) { trap.gameObject.SetActive(false); Destroy(trap.gameObject); }
+                changed = true;
+            }
+            if (changed) _placer.RefreshBarricadeCount();
+        }
+
+        private void LeaveGuestMatch()
+        {
+            _lastHostId = null;
+            _lastHostRevision = _guestVotes = 0;
+            _hasPlayedMatchIntro = false;
+            StartFreshMatch();
+        }
+
+        private bool StillConnected(string playerId)
+        {
+            if (_coop == null || !_coop.IsInRoom) return true;
+            if (playerId == _coop.PlayerId) return true;
+            foreach (var player in _coop.RoomPlayers)
+                if (player != null && player.playerId == playerId) return true;
+            return false;
         }
 
         public void LaunchNextWaveNow()
         {
-            if (_state != MatchState.Prep) return;
+            if (!_matchStarted || _state != MatchState.Prep || _localVotedReady || (_coop && _coop.IsLobbyOpen)) return;
             if (_coop != null && _coop.IsRemoteClient)
             {
                 if (!_localVotedReady)
@@ -276,7 +385,7 @@ namespace Orcos4.Gameplay
         private void RegisterWaveStartVote(string voterId)
         {
             if (_state != MatchState.Prep) return;
-            if (string.IsNullOrEmpty(voterId)) voterId = "player_" + (_readyPlayerIds.Count + 1);
+            if (!_matchStarted || string.IsNullOrEmpty(voterId) || !StillConnected(voterId)) return;
             bool newlyAdded = _readyPlayerIds.Add(voterId);
 
             int teamSize = GetActiveCoopPlayerMultiplier();
@@ -381,6 +490,17 @@ namespace Orcos4.Gameplay
                 // NEVER auto-start waves: countdown only runs once at least one team member presses Start [G]!
                 if (_prepCountdownActive)
                 {
+                    if (_coop && _coop.IsInRoom && _readyPlayerIds.Count > 0)
+                    {
+                        _readyPlayerIds.RemoveWhere(id => !StillConnected(id));
+                        if (_readyPlayerIds.Count == 0)
+                        {
+                            _prepCountdownActive = false;
+                            _prepTimer = -1;
+                            _localVotedReady = false;
+                            return;
+                        }
+                    }
                     // If a teammate disconnected and everyone remaining is now ready, accelerate to 3s!
                     int teamSize = GetActiveCoopPlayerMultiplier();
                     if (_readyPlayerIds.Count >= teamSize && _prepTimer > allReadyCountdownSeconds)
@@ -421,17 +541,13 @@ namespace Orcos4.Gameplay
             {
                 for (int i = _playerPlacedTraps.Count - 1; i >= 0; i--)
                 {
-                    GameObject trapObj = _playerPlacedTraps[i];
+                    TrapBase trapObj = _playerPlacedTraps[i];
                     if (trapObj == null)
                     {
                         _playerPlacedTraps.RemoveAt(i);
                         continue;
                     }
-                    TrapBase trap = trapObj.GetComponent<TrapBase>();
-                    if (trap != null)
-                    {
-                        trap.RepairBetweenWaves();
-                    }
+                    trapObj.RepairBetweenWaves();
                 }
             }
         }
@@ -466,7 +582,7 @@ namespace Orcos4.Gameplay
             {
                 if (waveNum >= totalWaves)
                 {
-                    _hud.ShowToast("¡JEFE FINAL: JORDI UGET DESEMBARCA DEL DORIMAR!", new Color(1.00f, 0.36f, 0.24f), 4.0f);
+                    _hud.ShowToast("Última oleada · Defiende los dos accesos", new Color(1.00f, 0.36f, 0.24f), 4.0f);
                 }
                 else
                 {
@@ -662,7 +778,7 @@ namespace Orcos4.Gameplay
                     EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 1);
                     EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 0);
                     EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 1);
-                    EnqueueBossOrder(orcBrutePrefab, 0);
+                    EnqueueBossOrder(managerPrefab ? managerPrefab : orcBrutePrefab, 0);
                     EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(2, countScale), 0);
                     EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 1);
                     EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(4, countScale), 0);
@@ -777,7 +893,7 @@ namespace Orcos4.Gameplay
                     prof.EnemySpeedMult,
                     prof.GoldRewardMult * coopGoldMult,
                     order.IsBoss,
-                    order.IsBoss ? "Jordi Uget · Corsario del Dorimar" : null);
+                    order.IsBoss ? BossTitle : null);
 
                 _activeEnemies.Add(agent);
             }
@@ -789,7 +905,7 @@ namespace Orcos4.Gameplay
                 if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                 if (_hud != null)
                 {
-                    _hud.ShowToast("¡JEFE FINAL: JORDI UGET DESEMBARCA DEL DORIMAR!", new Color(1.00f, 0.36f, 0.24f), 4.0f);
+                    _hud.ShowToast(BossTitle + " ha desembarcado", new Color(1.00f, 0.36f, 0.24f), 4.0f);
                 }
             }
             else
@@ -940,9 +1056,13 @@ namespace Orcos4.Gameplay
         {
             for (int i = 0; i < _playerPlacedTraps.Count; i++)
             {
-                if (_playerPlacedTraps[i] != null) Destroy(_playerPlacedTraps[i]);
+                var t = _playerPlacedTraps[i];
+                if (!t) continue;
+                t.gameObject.SetActive(false);
+                Destroy(t.gameObject);
             }
             _playerPlacedTraps.Clear();
+            _mirrors.Clear();
         }
 
         private void ResolveRouteFromScene()
@@ -1019,7 +1139,7 @@ namespace Orcos4.Gameplay
             if (prefab == impRunnerPrefab) return 0;
             if (prefab == puglinGoblinPrefab) return 1;
             if (prefab == orcWarriorPrefab) return 2;
-            if (prefab == orcBrutePrefab) return 3;
+            if (prefab == orcBrutePrefab || prefab == managerPrefab) return 3;
             return 2;
         }
 
@@ -1054,6 +1174,7 @@ namespace Orcos4.Gameplay
                     yaw = (float)Math.Round(e.transform.eulerAngles.y, 1),
                     hp = (float)Math.Round(e.Health, 1),
                     maxHp = (float)Math.Round(e.MaxHealth, 1),
+                    boss = e.IsBoss,
                     burning = e.IsBurning,
                     slowed = e.IsSlowed,
                     dead = e.IsDead
@@ -1062,6 +1183,10 @@ namespace Orcos4.Gameplay
 
             return new CoopWorldSnapshot
             {
+                revision = ++_snapshotRevision,
+                difficulty = (int)_currentDifficulty,
+                votes = _readyPlayerIds.Count,
+                splashes = _harborSplashes,
                 wave = _currentWave,
                 matchState = _state.ToString(),
                 riftHealth = _riftHealth,
@@ -1070,7 +1195,7 @@ namespace Orcos4.Gameplay
                 totalKills = _totalKills,
                 enemiesLeftToSpawn = _enemiesLeftToSpawn,
                 enemies = list.ToArray(),
-                traps = Array.Empty<CoopTrapSnapshot>()
+                traps = CaptureTraps()
             };
         }
 
@@ -1078,6 +1203,23 @@ namespace Orcos4.Gameplay
         {
             if (snap == null) return;
 
+            if (snap.revision > 0)
+            {
+                var hostId = _coop ? _coop.HostId : "";
+                if (_lastHostRevision == 0 || _lastHostId != hostId)
+                {
+                    ClearActiveWaveEnemies();
+                    ClearPlayerPlacedTraps();
+                    _lastHostId = hostId;
+                }
+                else if (snap.revision <= _lastHostRevision) return;
+                _lastHostRevision = snap.revision;
+                _currentDifficulty = (SalouDifficulty)Mathf.Clamp(snap.difficulty, 0, 2);
+                maxRiftHealth = SalouDifficultyRules.GetProfile(_currentDifficulty).RiftHealth;
+                _guestVotes = Mathf.Clamp(snap.votes, 0, 4);
+                _harborSplashes = snap.splashes;
+                MirrorTraps(snap.traps);
+            }
             int prevWave = _currentWave;
             MatchState prevState = _state;
             _currentWave = Mathf.Max(1, snap.wave);
@@ -1108,7 +1250,7 @@ namespace Orcos4.Gameplay
                     if (!_remoteEnemiesById.TryGetValue(es.id, out EnemyAgent agent) || agent == null)
                     {
                         if (es.dead) continue;
-                        GameObject pf = GetEnemyPrefabByType(es.type);
+                        GameObject pf = es.boss && managerPrefab ? managerPrefab : GetEnemyPrefabByType(es.type);
                         if (pf == null) continue;
                         GameObject go = Instantiate(pf, new Vector3(es.x, es.y, es.z), Quaternion.Euler(0f, es.yaw, 0f));
                         agent = go.GetComponent<EnemyAgent>();
@@ -1116,6 +1258,7 @@ namespace Orcos4.Gameplay
                         agent.netId = es.id;
                         agent.enemyTypeIndex = es.type;
                         agent.isRemoteControlled = true;
+                    if (es.boss) agent.ApplyBalanceScaling(es.maxHp / 1800f, 1f, 1f, true, BossTitle);
                         _remoteEnemiesById[es.id] = agent;
                         if (!_activeEnemies.Contains(agent)) _activeEnemies.Add(agent);
                     }

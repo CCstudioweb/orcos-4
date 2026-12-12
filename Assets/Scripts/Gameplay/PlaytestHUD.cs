@@ -747,12 +747,7 @@ namespace Orcos4.Gameplay
             DrawRoundedPanel(bossBox, _colNavyDeep, _colGold);
             DrawRect(new Rect(bossBox.x + 12f, bossBox.y + 1f, bossBox.width - 24f, 2.5f), _colCoral);
 
-            string rawName = !string.IsNullOrWhiteSpace(boss.DisplayName)
-                ? boss.DisplayName.Trim().ToUpperInvariant()
-                : "JORDI UGET · CORSARIO DEL DORIMAR";
-            string bossTitle = rawName.Contains("CORSARIO") || rawName.Contains("DORIMAR")
-                ? rawName
-                : $"{rawName} · CORSARIO DEL DORIMAR";
+            string bossTitle = SalouWaveManager.BossTitle.ToUpperInvariant();
 
             DrawShadowedLabel(new Rect(bossBox.x + 10f, bossBox.y + 4f, bossBox.width - 20f, 16f), bossTitle, _smallCenterStyle, _colGold);
 

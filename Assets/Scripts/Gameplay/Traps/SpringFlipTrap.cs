@@ -37,6 +37,11 @@ namespace Orcos4.Gameplay
             }
         }
 
+        protected override void PlayRemoteTrigger()
+        {
+            _flipAnimTimer = .65f;
+        }
+
         protected override void Update()
         {
             base.Update();
@@ -57,20 +62,10 @@ namespace Orcos4.Gameplay
                 flipPlatePivot.localRotation = Quaternion.Euler(pitch, 0f, 0f);
             }
 
-            if (!IsReady) return;
+            if (!ShouldCheck()) return;
 
             Vector3 center = transform.position + Vector3.up * 0.65f;
-            Collider[] cols = Physics.OverlapBox(center, detectHalfExtents, transform.rotation, ~0, QueryTriggerInteraction.Ignore);
-            var enemies = new HashSet<IDamageableEnemy>();
-            for (int i = 0; i < cols.Length; i++)
-            {
-                var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy != null && !enemy.IsDead)
-                {
-                    enemies.Add(enemy);
-                }
-            }
-
+            var enemies = TargetsInBox(center, detectHalfExtents);
             if (enemies.Count > 0)
             {
                 TriggerSpring(enemies);

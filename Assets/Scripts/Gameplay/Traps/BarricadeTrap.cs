@@ -59,6 +59,15 @@ namespace Orcos4.Gameplay
             return base.Sell();
         }
 
+        internal override void SetRemoteState(Orcos4.Multiplayer.CoopTrapSnapshot snapshot)
+        {
+            if (snapshot.maxHp <= 0f) return;
+            _passiveBonusApplied = true;
+            if (snapshot.hp < _health) _hitFlashTimer = .12f;
+            maxHealth = snapshot.maxHp;
+            _health = Mathf.Clamp(snapshot.hp, 0f, maxHealth);
+        }
+
         public override void RepairBetweenWaves()
         {
             if (_isDestroyed) return;

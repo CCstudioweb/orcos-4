@@ -44,20 +44,16 @@ namespace Orcos4.Gameplay
                 bubblesGroup.localScale = new Vector3(1f, s, 1f);
             }
 
+            if (!CanTrigger) return;
             _checkTimer -= dt;
             if (_checkTimer > 0f) return;
             _checkTimer = 0.12f;
 
             Vector3 center = transform.position + Vector3.up * 0.55f;
-            Collider[] cols = Physics.OverlapBox(center, detectHalfExtents, transform.rotation, ~0, QueryTriggerInteraction.Ignore);
-            for (int i = 0; i < cols.Length; i++)
+            foreach (var enemy in TargetsInBox(center, detectHalfExtents))
             {
-                var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy != null && !enemy.IsDead)
-                {
-                    enemy.ApplyTar(slowDuration, slowMultiplier);
-                    enemy.ApplyContinuousSlow(slowMultiplier, slowDuration);
-                }
+                enemy.ApplyTar(slowDuration, slowMultiplier);
+                enemy.ApplyContinuousSlow(slowMultiplier, slowDuration);
             }
         }
     }

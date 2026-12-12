@@ -35,6 +35,11 @@ namespace Orcos4.Gameplay
             SetSpikesHeight(retractedY);
         }
 
+        protected override void PlayRemoteTrigger()
+        {
+            _animTimer = .55f;
+        }
+
         protected override void Update()
         {
             base.Update();
@@ -49,20 +54,10 @@ namespace Orcos4.Gameplay
                 SetSpikesHeight(y);
             }
 
-            if (!IsReady) return;
+            if (!ShouldCheck()) return;
 
             Vector3 center = transform.position + Vector3.up * 0.65f;
-            Collider[] cols = Physics.OverlapBox(center, detectHalfExtents, transform.rotation, ~0, QueryTriggerInteraction.Ignore);
-            var enemies = new HashSet<IDamageableEnemy>();
-            for (int i = 0; i < cols.Length; i++)
-            {
-                var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy != null && !enemy.IsDead)
-                {
-                    enemies.Add(enemy);
-                }
-            }
-
+            var enemies = TargetsInBox(center, detectHalfExtents);
             if (enemies.Count > 0)
             {
                 TriggerSpikes(enemies);

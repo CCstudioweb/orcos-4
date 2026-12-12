@@ -99,6 +99,7 @@ namespace Orcos4.Multiplayer
         public event Action<CoopTrapEventPayload> OnRemoteTrapPlaceReceived;
         public event Action<string> OnRemoteStartWaveReceived;
         public event Action OnRemoteRestartMatchReceived;
+        public event Action OnLeftRemoteRoom;
         public Func<CoopWorldSnapshot> BuildHostWorldSnapshot;
 
 #if UNITY_WEBGL && !UNITY_EDITOR
@@ -252,6 +253,13 @@ namespace Orcos4.Multiplayer
             EnqueueOutgoingEvent(CoopEventTypes.EnemyHit, _hostId, JsonUtility.ToJson(payload));
         }
 
+        public void RequestTrapSale(int id)
+        {
+            if (!IsRemoteClient || id <= 0) return;
+            var payload = new CoopTrapEventPayload { sellId = id, slot = -1 };
+            EnqueueOutgoingEvent(CoopEventTypes.TrapPlaced, _hostId, JsonUtility.ToJson(payload));
+        }
+
         public void QueueTrapPlacedEvent(int slot, Vector3 pos, float yaw)
         {
             if (!_isInRoom) return;
@@ -265,7 +273,7 @@ namespace Orcos4.Multiplayer
                 yaw = yaw
             };
 
-            EnqueueOutgoingEvent(CoopEventTypes.TrapPlaced, "", JsonUtility.ToJson(payload));
+            EnqueueOutgoingEvent(CoopEventTypes.TrapPlaced, _hostId, JsonUtility.ToJson(payload));
         }
 
         public void QueueAttackFxEvent(int weaponIndex, bool isSecondary, Vector3 aimPoint)
@@ -775,6 +783,7 @@ namespace Orcos4.Multiplayer
 
         private void ResetLocalRoomState()
         {
+            bool wasGuest = IsRemoteClient;
             _isInRoom = false;
             _isHost = false;
             _roomCode = "";
@@ -787,6 +796,7 @@ namespace Orcos4.Multiplayer
             _pendingOutEvents.Clear();
             _roomPlayers.Clear();
             ClearAllRemotePlayers();
+            if (wasGuest) OnLeftRemoteRoom?.Invoke();
 
 #if UNITY_WEBGL && !UNITY_EDITOR
             try

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Orcos4.Characters;
 using Orcos4.Multiplayer;
 using UnityEngine;
@@ -156,7 +156,7 @@ namespace Orcos4.Gameplay
             return false;
         }
 
-        private static string GetPassiveNameForHero(int heroIndex)
+        public static string GetPassiveNameForHero(int heroIndex)
         {
             return heroIndex switch
             {
@@ -169,16 +169,16 @@ namespace Orcos4.Gameplay
             };
         }
 
-        private static string GetPassiveShortDescForHero(int heroIndex)
+        public static string GetPassiveShortDescForHero(int heroIndex)
         {
             return heroIndex switch
             {
-                0 => "+15% Oro · +10% Vel.",
-                1 => "+25% HP Barricada · +15% Melé",
-                2 => "Cada 3.er golpe +45% Crítico",
-                3 => "125 Maná · +20% Fuego/Burn",
-                4 => "+45% Regen Maná · +25% Magia",
-                _ => "+15% Oro · +10% Vel."
+                0 => "+15 % de oro y +10 % de velocidad",
+                1 => "+25 % de vida para barricadas y +15 % de daño cuerpo a cuerpo",
+                2 => "Cada tercer golpe inflige un 45 % más de daño",
+                3 => "125 de maná y +20 % de daño de fuego",
+                4 => "+45 % de regeneración de maná y +25 % de daño mágico",
+                _ => "+15 % de oro y +10 % de velocidad"
             };
         }
 
@@ -306,6 +306,8 @@ namespace Orcos4.Gameplay
 
         public void EquipWeaponIndex(int index)
         {
+            _secondaryChannelLatchTimer = 0f;
+            if (_locomotion != null) _locomotion.SetChannelingAnim(false);
             if (_activeWeapon != null)
             {
                 _activeWeapon.StopSecondaryChannel();
@@ -384,6 +386,8 @@ namespace Orcos4.Gameplay
             if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
             if (_coop != null && _coop.IsLobbyOpen)
             {
+                _secondaryChannelLatchTimer = 0f;
+                _virtualPrimaryHeld = _virtualSecondaryHeld = _virtualSecondaryPressed = false;
                 if (_activeWeapon != null && _activeWeapon.IsSecondaryChanneling)
                 {
                     _activeWeapon.StopSecondaryChannel();
@@ -445,6 +449,9 @@ namespace Orcos4.Gameplay
             if (_trapPlacer == null) _trapPlacer = FindAnyObjectByType<TrapPlacerController>();
             if (_trapPlacer != null && _trapPlacer.IsInPlacementMode)
             {
+                _secondaryChannelLatchTimer = 0f;
+                _virtualSecondaryPressed = false;
+                if (_locomotion != null) _locomotion.SetChannelingAnim(false);
                 if (_activeWeapon != null && _activeWeapon.IsSecondaryChanneling)
                 {
                     _activeWeapon.StopSecondaryChannel();
@@ -506,7 +513,7 @@ namespace Orcos4.Gameplay
             else if (secondaryPressed && _activeWeapon.CanSecondary)
             {
                 float manaCost = _activeWeapon.secondaryManaCost;
-                if (manaCost > 0f && !TryConsumeMana(manaCost))
+                if (manaCost > 0f && !HasMana(manaCost))
                 {
                     if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                     if (_hud != null)
@@ -519,6 +526,7 @@ namespace Orcos4.Gameplay
                     Vector3 aimPoint = ResolveAimPoint();
                     if (_activeWeapon.TrySecondaryAttack(transform, aimPoint, _orbitCam))
                     {
+                        TryConsumeMana(manaCost);
                         FaceAimAndTriggerAnim(aimPoint);
                         if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, true, aimPoint);
                     }

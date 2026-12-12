@@ -237,6 +237,7 @@ public static class GameplayTestSetup
         waveMgr.puglinGoblinPrefab = puglinPrefab;
         waveMgr.orcWarriorPrefab = orcWarriorPrefab;
         waveMgr.orcBrutePrefab = orcBrutePrefab;
+        waveMgr.managerPrefab = AssetDatabase.LoadAssetAtPath<GameObject>(SalouManagerOutfit.PrefabPath);
         waveMgr.startingGold = 700;
         waveMgr.maxRiftHealth = 20;
         waveMgr.allReadyCountdownSeconds = 3f;

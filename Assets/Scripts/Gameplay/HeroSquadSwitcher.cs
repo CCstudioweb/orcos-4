@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using Orcos4.Characters;
 using Orcos4.Multiplayer;
 using UnityEngine;
@@ -13,6 +13,7 @@ namespace Orcos4.Gameplay
     /// while all heroes can freely cycle all 3 weapons (Sword, Staff, Giant Cigarette) with [E]/[Q]/Scroll!
     /// Also supports Key R to restart the match and respawn all practice enemies.
     /// </summary>
+    [DefaultExecutionOrder(-70)]
     public class HeroSquadSwitcher : MonoBehaviour
     {
         [Serializable]
@@ -48,8 +49,13 @@ namespace Orcos4.Gameplay
         public HeroLocomotionController ActiveLocomotion => _activeLocomotion;
         public HeroCombatAndLoadout ActiveCombat => _activeCombat;
 
+        private SalouCoopManager _coop;
+        private SalouWaveManager _wave;
+
         private void Start()
         {
+            _coop = FindAnyObjectByType<SalouCoopManager>();
+            _wave = FindAnyObjectByType<SalouWaveManager>();
             DisableShowcaseHeroInputs();
 
             if (orbitCamera == null && Camera.main != null)
@@ -79,7 +85,7 @@ namespace Orcos4.Gameplay
 
         private void Update()
         {
-            var coop = FindAnyObjectByType<SalouCoopManager>();
+            var coop = _coop;
             if (coop != null && coop.IsLobbyOpen) return;
 
             var kb = Keyboard.current;
@@ -98,12 +104,11 @@ namespace Orcos4.Gameplay
                     coop.QueueRestartMatchEvent();
                     return;
                 }
-                var waveMgr = FindAnyObjectByType<SalouWaveManager>();
+                var waveMgr = _wave;
                 if (waveMgr != null)
                 {
                     waveMgr.RestartMatch();
                 }
-                RespawnAllPracticeEnemies();
             }
         }
 
@@ -121,7 +126,8 @@ namespace Orcos4.Gameplay
                 : (spawnPoint != null ? spawnPoint.rotation : transform.rotation);
 
             // If this hero has a signature weapon (e.g. Mihail Yavorov -> Giant Cigarette = slot 2), auto-equip it!
-            int weaponIdx = roster[index].defaultWeaponIndex > 0
+            bool choosing = _coop != null && _coop.IsLobbyOpen && (_wave == null || !_wave.MatchStarted);
+            int weaponIdx = choosing || roster[index].defaultWeaponIndex > 0
                 ? roster[index].defaultWeaponIndex
                 : (_activeCombat != null ? _activeCombat.ActiveWeaponIndex : 0);
 
@@ -138,8 +144,11 @@ namespace Orcos4.Gameplay
                 return;
             }
 
+            float manaFraction = !snapCameraYaw && _activeCombat != null && _wave != null && _wave.MatchStarted
+                ? _activeCombat.ManaNormalized : 1f;
             if (_activeHeroObject != null)
             {
+                _activeHeroObject.SetActive(false);
                 Destroy(_activeHeroObject);
                 _activeHeroObject = null;
             }
@@ -165,18 +174,27 @@ namespace Orcos4.Gameplay
             if (_activeCombat == null) _activeCombat = _activeHeroObject.AddComponent<HeroCombatAndLoadout>();
             _activeCombat.ConfigureLoadout(meleeWeaponPrefab, magicWeaponPrefab, orbitCamera, weaponIndex, giantCigaretteWeaponPrefab, navajillaWeaponPrefab);
 
+            if (manaFraction < 1f) _activeCombat.TryConsumeMana((1f - manaFraction) * _activeCombat.MaxMana);
             if (orbitCamera != null)
             {
                 orbitCamera.SetTarget(_activeHeroObject.transform, snapCameraYaw);
             }
 
-            if (!snapCameraYaw)
+            if (!snapCameraYaw && (_coop == null || !_coop.IsLobbyOpen))
             {
                 Color ringCol = entry.defaultWeaponIndex == 2
                     ? new Color(1.0f, 0.44f, 0.12f)
                     : new Color(0.00f, 0.71f, 0.85f);
                 GameplayVfx.SpawnAoERing(position, 1.8f, ringCol, new Color(1.0f, 0.82f, 0.40f), 0.30f);
             }
+        }
+
+        internal void ResetForMatch()
+        {
+            if (_activeHeroIndex < 0 || spawnPoint == null) return;
+            int weapon = _activeCombat != null ? _activeCombat.ActiveWeaponIndex : roster[_activeHeroIndex].defaultWeaponIndex;
+            SwitchToHero(_activeHeroIndex, spawnPoint.position, spawnPoint.rotation, weapon, true);
+            RespawnAllPracticeEnemies();
         }
 
         private void RespawnAllPracticeEnemies()
