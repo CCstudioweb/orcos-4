@@ -262,12 +262,44 @@ public static class SalouWebGLBuilder
         if (js.Contains(oldMouse)) { js = js.Replace(oldMouse, newMouse); changed = true; }
         if (!changed) return;
 
-        using (var fs = File.Create(fwPath))
-        using (var gz = new GZipStream(fs, System.IO.Compression.CompressionLevel.Optimal))
-        using (var sw = new StreamWriter(gz, new UTF8Encoding(false)))
+        byte[] rawBytes = new UTF8Encoding(false).GetBytes(js);
+        byte[] deflated;
+        using (var ms = new MemoryStream())
         {
-            sw.Write(js);
+            using (var ds = new DeflateStream(ms, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+            {
+                ds.Write(rawBytes, 0, rawBytes.Length);
+            }
+            deflated = ms.ToArray();
         }
-        Debug.Log("[SalouWebGLBuilder] Patched Orcos4.framework.js.unityweb for Android JSPI touch/mouse safety.");
+
+        // Write exact UnityWeb gzip header with FNAME + FCOMMENT ('UnityWeb Compressed Content (gzip)')
+        uint crc = ComputeCrc32(rawBytes);
+        uint isize = (uint)rawBytes.Length;
+        using (var outFs = File.Create(fwPath))
+        using (var bw = new BinaryWriter(outFs))
+        {
+            bw.Write(new byte[] { 0x1f, 0x8b, 0x08, 0x18, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00 });
+            bw.Write(Encoding.ASCII.GetBytes("build.framework.js\0"));
+            bw.Write(Encoding.ASCII.GetBytes("UnityWeb Compressed Content (gzip)\0"));
+            bw.Write(deflated);
+            bw.Write(crc);
+            bw.Write(isize);
+        }
+        Debug.Log("[SalouWebGLBuilder] Patched Orcos4.framework.js.unityweb (UnityWeb gzip + Android JSPI touch/mouse safety).");
+    }
+
+    private static uint ComputeCrc32(byte[] data)
+    {
+        uint crc = 0xffffffffu;
+        for (int i = 0; i < data.Length; i++)
+        {
+            crc ^= data[i];
+            for (int b = 0; b < 8; b++)
+            {
+                crc = (crc & 1u) != 0u ? (crc >> 1) ^ 0xedb88320u : (crc >> 1);
+            }
+        }
+        return ~crc;
     }
 }

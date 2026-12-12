@@ -27,12 +27,18 @@ namespace Orcos4.Multiplayer
         // Hero display names matching Orcos 4 roster indices 0..4
         private readonly string[] _heroLabels =
         {
-            "1: Javier",
-            "2: David",
-            "3: Nacho",
-            "4: Mihail",
-            "5: Vadillo"
+            "Javier",
+            "David",
+            "Nacho",
+            "Mihail",
+            "Vadillo"
         };
+        // Display order in Lobby Character Selector: Nacho FIRST by default!
+        private readonly int[] _heroDisplayOrder = { 2, 0, 1, 3, 4 };
+        private readonly AudioClip[] _heroIntroClips = new AudioClip[5];
+        private AudioSource _heroIntroSource;
+        private bool _heroIntrosLoaded;
+        private bool _pendingInitialHeroIntro = true;
 
         // Marine-blue & Coastal Gold glass theme (matches PlaytestHUD)
         private readonly Color _colScrim = new Color(0.01f, 0.05f, 0.11f, 0.78f);
@@ -106,9 +112,16 @@ namespace Orcos4.Multiplayer
                 coopManager.IsLobbyOpen = openLobbyOnStart;
             }
 
-            if (squadSwitcher != null && squadSwitcher.ActiveHeroIndex >= 0)
+            // Default to Nacho (first in display order!) and queue his intro voice line
+            _selectedHeroIndex = _heroDisplayOrder[0];
+            if (squadSwitcher != null)
             {
-                _selectedHeroIndex = Mathf.Clamp(squadSwitcher.ActiveHeroIndex, 0, _heroLabels.Length - 1);
+                squadSwitcher.TrySwitchToIndex(_selectedHeroIndex);
+            }
+            EnsureHeroIntroAudio();
+            if (coopManager != null && coopManager.IsLobbyOpen)
+            {
+                PlayHeroIntroVoice(_selectedHeroIndex);
             }
 
             SyncPendingInviteCode();
@@ -175,6 +188,13 @@ namespace Orcos4.Multiplayer
                     orbitCamera.SetCursorLocked(false);
                 }
 
+                // WebGL autoplay unlock: if default Nacho intro was blocked on frame 0 before first user tap, play on first gesture!
+                if (_pendingInitialHeroIntro && _heroIntroSource != null && !_heroIntroSource.isPlaying && DetectAnyGestureThisFrame())
+                {
+                    _pendingInitialHeroIntro = false;
+                    PlayHeroIntroVoice(_selectedHeroIndex);
+                }
+
                 _autoRefreshTimer -= Time.unscaledDeltaTime;
                 if (_autoRefreshTimer <= 0f && !_isLoadingRooms)
                 {
@@ -232,14 +252,67 @@ namespace Orcos4.Multiplayer
             });
         }
 
-        private void SelectHero(int heroIndex)
+        private void SelectHero(int heroIndex, bool playIntroVoice = true)
         {
             _selectedHeroIndex = Mathf.Clamp(heroIndex, 0, _heroLabels.Length - 1);
+            _pendingInitialHeroIntro = false;
             ResolveRefs();
             if (squadSwitcher != null)
             {
                 squadSwitcher.TrySwitchToIndex(_selectedHeroIndex);
             }
+            if (playIntroVoice)
+            {
+                PlayHeroIntroVoice(_selectedHeroIndex);
+            }
+        }
+
+        private void EnsureHeroIntroAudio()
+        {
+            if (!_heroIntrosLoaded)
+            {
+                _heroIntrosLoaded = true;
+                for (int i = 0; i < 5; i++)
+                {
+                    _heroIntroClips[i] = Resources.Load<AudioClip>($"Audio/SFX_HeroIntro_{i}");
+                }
+            }
+            if (_heroIntroSource == null)
+            {
+                _heroIntroSource = gameObject.AddComponent<AudioSource>();
+                _heroIntroSource.playOnAwake = false;
+                _heroIntroSource.loop = false;
+                _heroIntroSource.spatialBlend = 0f;
+                _heroIntroSource.volume = 0.96f;
+            }
+        }
+
+        private void PlayHeroIntroVoice(int heroIndex)
+        {
+            EnsureHeroIntroAudio();
+            if (_heroIntroSource == null || heroIndex < 0 || heroIndex >= _heroIntroClips.Length) return;
+            AudioClip clip = _heroIntroClips[heroIndex];
+            if (clip == null) return;
+            _heroIntroSource.Stop();
+            _heroIntroSource.clip = clip;
+            _heroIntroSource.Play();
+            if (_heroIntroSource.isPlaying)
+            {
+                _pendingInitialHeroIntro = false;
+            }
+        }
+
+        private static bool DetectAnyGestureThisFrame()
+        {
+            var m = Mouse.current;
+            if (m != null && (m.leftButton.wasPressedThisFrame || m.rightButton.wasPressedThisFrame)) return true;
+            var t = Touchscreen.current;
+            if (t != null && t.primaryTouch.press.wasPressedThisFrame) return true;
+            var p = Pointer.current;
+            if (p != null && p.press.wasPressedThisFrame) return true;
+            var kb = Keyboard.current;
+            if (kb != null && kb.anyKey.wasPressedThisFrame) return true;
+            return false;
         }
 
         private void SetFeedback(string message, Color color)
@@ -440,18 +513,19 @@ namespace Orcos4.Multiplayer
             GUI.Label(new Rect(heroAreaX, identityBox.y + 6f, heroAreaW, 20f), "ELIGE TU HÉROE", _sectionHeaderStyle);
 
             float btnGap = compact ? 4f : 6f;
-            float heroBtnW = (heroAreaW - btnGap * (_heroLabels.Length - 1)) / _heroLabels.Length;
+            float heroBtnW = (heroAreaW - btnGap * (_heroDisplayOrder.Length - 1)) / _heroDisplayOrder.Length;
             _buttonTextStyle.fontSize = compact ? 11 : 13;
             _buttonGoldTextStyle.fontSize = compact ? 11 : 13;
-            for (int i = 0; i < _heroLabels.Length; i++)
+            for (int slot = 0; slot < _heroDisplayOrder.Length; slot++)
             {
-                Rect hRect = new Rect(heroAreaX + i * (heroBtnW + btnGap), identityBox.y + 28f, heroBtnW, 34f);
-                bool selected = i == _selectedHeroIndex;
+                int heroIdx = _heroDisplayOrder[slot];
+                Rect hRect = new Rect(heroAreaX + slot * (heroBtnW + btnGap), identityBox.y + 28f, heroBtnW, 34f);
+                bool selected = heroIdx == _selectedHeroIndex;
                 Color bg = selected ? _colGold : new Color(0.06f, 0.18f, 0.30f, 0.95f);
                 Color border = selected ? _colSunWhite : _colTurquoise;
-                if (DrawActionButton(hRect, _heroLabels[i], bg, border, selected))
+                if (DrawActionButton(hRect, _heroLabels[heroIdx], bg, border, selected))
                 {
-                    SelectHero(i);
+                    SelectHero(heroIdx, true);
                 }
             }
 
