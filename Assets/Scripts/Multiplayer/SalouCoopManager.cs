@@ -85,7 +85,9 @@ namespace Orcos4.Multiplayer
         public int ConnectedPlayerCount => _isInRoom ? Mathf.Max(1, _roomPlayers.Count) : 1;
         // The game can keep simulating for teammates while a local modal owns input.
         public bool HudCapturesInput { get; internal set; }
-        public bool GameplayInputBlocked => _isLobbyOpen || HudCapturesInput;
+        // A local map presentation owns camera and controls while it plays.
+        public bool CinematicCapturesInput { get; set; }
+        public bool GameplayInputBlocked => _isLobbyOpen || HudCapturesInput || CinematicCapturesInput;
         public bool IsLobbyOpen
         {
             get => _isLobbyOpen;

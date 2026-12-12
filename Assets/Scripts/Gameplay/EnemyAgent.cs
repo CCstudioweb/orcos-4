@@ -349,6 +349,44 @@ namespace Orcos4.Gameplay
             }
         }
 
+        // ---- Melee against the local hero (scheduled by HeroVitals) ----
+        private float _heroStrikeHold, _heroStrikeHoldTotal, _heroStrikeCooldown;
+        private Vector3 _heroStrikeTarget;
+
+        public bool CanStrikeHero => !_isDead && !_isRagdolled && !_drowned && _heroStrikeCooldown <= 0f && _heroStrikeHold <= 0f;
+        public float HeroStrikeReach => isBoss ? 2.7f : isHeavy ? 2.1f : 1.6f;
+        public float HeroStrikeWindup => isBoss ? .45f : isHeavy ? .38f : .28f;
+        public float HeroStrikeDamage => isBoss ? 28f : isHeavy ? 20f : barricadeAttackDamage >= 32f ? 11f : barricadeAttackDamage >= 22f ? 8f : 5f;
+
+        /// <summary>Stops the march, turns to the hero and leans into a blow; damage lands after the wind-up.</summary>
+        public void BeginHeroStrike(Vector3 heroPosition)
+        {
+            _heroStrikeTarget = heroPosition;
+            _heroStrikeHoldTotal = _heroStrikeHold = HeroStrikeWindup + .32f;
+            _heroStrikeCooldown = isBoss ? 1.8f : isHeavy ? 1.55f : 1.1f + UnityEngine.Random.Range(0f, .4f);
+        }
+
+        private void UpdateHeroStrike(float dt)
+        {
+            _heroStrikeHold -= dt;
+            Vector3 to = _heroStrikeTarget - transform.position;
+            to.y = 0f;
+            Quaternion upright = Quaternion.Euler(0f, transform.eulerAngles.y, 0f);
+            Quaternion face = to.sqrMagnitude > .01f ? Quaternion.LookRotation(to) : upright;
+            Quaternion yaw = Quaternion.Slerp(upright, face, 1f - Mathf.Exp(-dt * 16f));
+            float p = 1f - Mathf.Clamp01(_heroStrikeHold / Mathf.Max(.01f, _heroStrikeHoldTotal));
+            float lean = _heroStrikeHold > 0f ? Mathf.Sin(p * Mathf.PI) * (isHeavy ? 11f : 17f) : 0f;
+            transform.rotation = yaw * Quaternion.Euler(lean, 0f, 0f);
+            SetAnimSpeed(0f, dt);
+        }
+
+        /// <summary>Headshot flinch: a short stagger on non-boss enemies.</summary>
+        public void NotifyHeadshotReaction()
+        {
+            if (_isDead || _isRagdolled || isBoss) return;
+            if (_animator != null && _hasHitTrigger) _animator.SetTrigger(_triggerHitHash);
+        }
+
         public void ApplyContinuousSlow(float slowMultiplier, float duration)
         {
             if (_isDead) return;
@@ -739,6 +777,7 @@ namespace Orcos4.Gameplay
             {
                 _barricadeAttackTimer = Mathf.Max(0f, _barricadeAttackTimer - dt);
             }
+            if (_heroStrikeCooldown > 0f) _heroStrikeCooldown -= dt;
 
             // Mediterranean Sea SPLASH KO Check!
             if (!_drowned && (transform.position.y <= waterSurfaceY + .35f || Orcos4.Environment.TerrassaPools.InWater(transform.position)))
@@ -782,6 +821,12 @@ namespace Orcos4.Gameplay
                     RecoverToStanding();
                 }
                 SetAnimSpeed(0f, dt);
+                return;
+            }
+
+            if (_heroStrikeHold > 0f)
+            {
+                UpdateHeroStrike(dt);
                 return;
             }
 

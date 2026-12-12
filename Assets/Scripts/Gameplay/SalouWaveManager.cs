@@ -72,6 +72,16 @@ namespace Orcos4.Gameplay
         private readonly Queue<SpawnOrder> _spawnQueue = new Queue<SpawnOrder>();
         private readonly List<EnemyAgent> _activeEnemies = new List<EnemyAgent>();
         private readonly List<TrapBase> _playerPlacedTraps = new();
+        private SalouMapIntroCinematic _intro;
+        private SalouVoiceDirector _voice;
+        public int PlacedTrapCount
+        {
+            get
+            {
+                _playerPlacedTraps.RemoveAll(t => t == null || !t.isActiveAndEnabled);
+                return _playerPlacedTraps.Count;
+            }
+        }
 
         private Vector3[] _activeRoute;
         private SalouPortPathfinder _pathfinder;
@@ -141,6 +151,12 @@ namespace Orcos4.Gameplay
                 _pathfinder = gameObject.AddComponent<SalouPortPathfinder>();
             }
             if (!GetComponent<SalouRoutePreview>()) gameObject.AddComponent<SalouRoutePreview>();
+            _intro = GetComponent<SalouMapIntroCinematic>();
+            if (!_intro) _intro = gameObject.AddComponent<SalouMapIntroCinematic>();
+            if (!GetComponent<SalouTutorialDirector>()) gameObject.AddComponent<SalouTutorialDirector>();
+            _voice = SalouVoiceDirector.Resolve();
+            var squadForVitals = FindAnyObjectByType<HeroSquadSwitcher>();
+            if (squadForVitals && !squadForVitals.GetComponent<HeroVitals>()) squadForVitals.gameObject.AddComponent<HeroVitals>();
             EnsureAnnouncerAudio();
             BindCoopManager();
             ResolveRouteFromScene();
@@ -214,6 +230,7 @@ namespace Orcos4.Gameplay
         {
             if (_matchStarted) return;
             _matchStarted = true;
+            if (_intro) _intro.PlayForMatchStartIfNeeded();
             if (_coop && _coop.IsRemoteClient)
             {
                 if (!_hasPlayedMatchIntro) { _hasPlayedMatchIntro = true; PlayMatchIntroVoice(); }
@@ -659,6 +676,7 @@ namespace Orcos4.Gameplay
             if (_introSource != null && _introSource.isPlaying) return;
             if (_announcerSource != null && _announcerSource.isPlaying) return;
             if (_enemyBarkSource.isPlaying) return;
+            if (_voice && _voice.IsSpeaking) return; // orc grunts never cover a spoken line
 
             _enemyBarkTimer -= dt;
             if (_enemyBarkTimer > 0f) return;
@@ -700,10 +718,8 @@ namespace Orcos4.Gameplay
             if (_introSource != null && _introUrgainClip != null)
             {
                 float sfxVol = _audioSettings != null ? _audioSettings.EffectiveSfxVolume : 0.95f;
-                _introSource.Stop();
-                _introSource.clip = _introUrgainClip;
-                _introSource.volume = sfxVol;
-                _introSource.Play();
+                if (!_voice) _voice = SalouVoiceDirector.Resolve();
+                _voice.Play(_introUrgainClip, SalouVoiceDirector.Kind.Story, sfxVol);
                 if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                 if (_hud != null)
                 {
@@ -716,11 +732,10 @@ namespace Orcos4.Gameplay
         {
             EnsureAnnouncerAudio();
             if (_announcerSource == null || _abrirFisuraClip == null) return;
-            // Don't talk over Urgain's intro during Wave 1; always play cleanly on Wave 2+ or once intro finishes!
-            if (waveNum == 1 && _introSource != null && _introSource.isPlaying) return;
+            // Queued on the shared voice channel: it waits for Urgain or a hero line to finish.
             float sfxVol = _audioSettings != null ? _audioSettings.EffectiveSfxVolume : 0.95f;
-            _announcerSource.Stop();
-            _announcerSource.PlayOneShot(_abrirFisuraClip, sfxVol);
+            if (!_voice) _voice = SalouVoiceDirector.Resolve();
+            _voice.Play(_abrirFisuraClip, SalouVoiceDirector.Kind.Story, sfxVol);
         }
 
         private void BuildWaveSpawnQueue(int waveNum, int coopMultiplier = 1)

@@ -7,11 +7,12 @@ namespace Orcos4.Gameplay
     [DisallowMultipleComponent]
     internal sealed class HeroCombatAudio : MonoBehaviour
     {
-        private AudioSource _voices, _swing, _feedback;
+        private AudioSource _swing, _feedback;
         private SalouAudioSettings _settings;
         private readonly AudioClip[] _lines = new AudioClip[8];
         private AudioClip _slash, _cast, _frost, _ember, _contact, _finish;
         private int _counter, _previous = -1;
+        private SalouVoiceDirector _director;
         private float _nextContact;
         private float Sfx => _settings ? _settings.EffectiveSfxVolume : .92f;
 
@@ -28,7 +29,6 @@ namespace Orcos4.Gameplay
         private void Awake()
         {
             _settings = FindAnyObjectByType<SalouAudioSettings>();
-            _voices = Emitter("Combat • Voz");
             _swing = Emitter("Combat • Gesto");
             _feedback = Emitter("Combat • Contacto");
             for (int i = 0; i < 4; ++i)
@@ -46,18 +46,16 @@ namespace Orcos4.Gameplay
 
         public void Attack(bool includePiti)
         {
-            if (++_counter % 3 != 0 || _voices.isPlaying) return;
+            // Both conditions: every third attack AND enough silence since the last spoken line.
+            if (++_counter % 3 != 0) return;
+            if (!_director) _director = SalouVoiceDirector.Resolve();
             int choices = includePiti ? 8 : 4;
             int offset = Random.Range(0, choices);
             for (int i = 0; i <= choices; ++i)
             {
                 int id = (offset + i) % choices;
                 if (!_lines[id] || (id == _previous && i < choices)) continue;
-                _previous = id;
-                _voices.clip = _lines[id];
-                _voices.volume = Sfx;
-                _voices.pitch = Random.Range(.97f, 1.03f);
-                _voices.Play();
+                if (_director.Play(_lines[id], SalouVoiceDirector.Kind.Bark, Sfx, Random.Range(.97f, 1.03f))) _previous = id;
                 break;
             }
         }

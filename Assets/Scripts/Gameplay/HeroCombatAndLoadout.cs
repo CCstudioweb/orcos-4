@@ -79,6 +79,8 @@ namespace Orcos4.Gameplay
         private bool _virtualSecondaryPressed;
 
         public int ActiveWeaponIndex => _activeWeaponIndex;
+        /// <summary>Set by HeroVitals while the hero is knocked out.</summary>
+        public bool Downed { get; set; }
         public WeaponBase ActiveWeapon => _activeWeapon;
         public float CurrentMana => _currentMana;
         public float MaxMana => maxMana;
@@ -415,7 +417,7 @@ namespace Orcos4.Gameplay
         {
             if (_locomotion != null && !_locomotion.isLocallyControlled) return;
             if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
-            if (_coop != null && _coop.GameplayInputBlocked)
+            if (Downed || (_coop != null && _coop.GameplayInputBlocked))
             {
                 ClearIntent();
                 _virtualPrimaryHeld = _virtualSecondaryHeld = _virtualSecondaryPressed = false;
@@ -574,11 +576,24 @@ namespace Orcos4.Gameplay
             }
 
             // LMB Primary Attack (hold-friendly for fluid melee thrust/combo & rapid magic bolts)
-            if (!isChannelingNow && (primaryHeld || Time.time <= _primaryBufferedUntil) && _activeWeapon.CanPrimary)
+            float primaryCost = _activeWeapon.primaryManaCost;
+            if (!isChannelingNow && (primaryHeld || Time.time <= _primaryBufferedUntil) && _activeWeapon.CanPrimary &&
+                primaryCost > 0f && !HasMana(primaryCost))
+            {
+                _primaryBufferedUntil = -1f;
+                if (_noManaToastCooldown <= 0f)
+                {
+                    _noManaToastCooldown = 1.4f;
+                    if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                    if (_hud != null) _hud.ShowToast("Sin maná: espera a que se recargue", new Color(0.22f, 0.90f, 1.0f, 1f), 1.1f);
+                }
+            }
+            else if (!isChannelingNow && (primaryHeld || Time.time <= _primaryBufferedUntil) && _activeWeapon.CanPrimary)
             {
                 Vector3 aimPoint = ResolveAimPoint();
                 if (_activeWeapon.TryPrimaryAttack(transform, aimPoint, _orbitCam))
                 {
+                    TryConsumeMana(primaryCost);
                     _primaryBufferedUntil = -1f;
                     FaceAimAndTriggerAnim(aimPoint);
                     if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, false, aimPoint);

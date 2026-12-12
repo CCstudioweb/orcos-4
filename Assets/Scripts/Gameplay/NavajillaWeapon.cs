@@ -414,8 +414,12 @@ namespace Orcos4.Gameplay
 
             var audioSettings = FindAnyObjectByType<SalouAudioSettings>();
             float vol = audioSettings != null ? audioSettings.EffectiveSfxVolume : 0.95f;
-            _specialAudioSource.pitch = Random.Range(0.98f, 1.03f);
-            _specialAudioSource.PlayOneShot(_dameElMovilClip, vol);
+            if (!SalouVoiceDirector.Resolve().Play(_dameElMovilClip, SalouVoiceDirector.Kind.Hero, vol, Random.Range(0.98f, 1.03f)))
+            {
+                // A story line is on air: keep the shout as a quiet layer instead of talking over it.
+                _specialAudioSource.pitch = Random.Range(0.98f, 1.03f);
+                _specialAudioSource.PlayOneShot(_dameElMovilClip, vol * .25f);
+            }
         }
 
         private static void SpawnSilverThrustVfx(Vector3 origin, Vector3 tipPos, Vector3 forward, Color silver, Color steelIce)

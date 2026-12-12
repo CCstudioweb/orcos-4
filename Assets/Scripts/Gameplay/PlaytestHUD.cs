@@ -77,6 +77,8 @@ namespace Orcos4.Gameplay
         private bool _showControls;
         private int _practiceSplashes;
         private int _practiceKOs;
+        private float _headshotMarkerTimer;
+        private float _crosshairBloom;
         private float _hitMarkerTimer;
         private bool _hitMarkerKill;
 
@@ -174,6 +176,18 @@ namespace Orcos4.Gameplay
             if (squadSwitcher && squadSwitcher.ActiveCombat) squadSwitcher.ActiveCombat.ConfirmHit(isKill);
         }
 
+        public void NotifyHeadshotMarker(bool isKill)
+        {
+            NotifyHitMarker(isKill);
+            _headshotMarkerTimer = isKill ? 0.34f : 0.22f;
+        }
+
+        /// <summary>Opens the reticle after a shot; decays back to rest in Update.</summary>
+        public void NotifyCrosshairBloom(float amount)
+        {
+            _crosshairBloom = Mathf.Clamp01(_crosshairBloom + Mathf.Max(0f, amount));
+        }
+
         public void SpawnDamagePopup(Vector3 worldPos, float damage, bool isKill, bool isBurn, EnemyAgent target = null)
         {
             if (damage < 0.5f && !isKill) return;
@@ -238,6 +252,8 @@ namespace Orcos4.Gameplay
             float dt = Time.deltaTime;
             if (_hitMarkerTimer > 0f) _hitMarkerTimer = Mathf.Max(0f, _hitMarkerTimer - dt);
             if (_toastTimer > 0f) _toastTimer = Mathf.Max(0f, _toastTimer - dt);
+            if (_headshotMarkerTimer > 0f) _headshotMarkerTimer = Mathf.Max(0f, _headshotMarkerTimer - dt);
+            if (_crosshairBloom > 0f) _crosshairBloom = Mathf.Max(0f, _crosshairBloom - dt * 2.4f);
 
             // Living portrait blink cycle (~3.2 - 4.8s open, 0.13s blink closed)
             if (_blinkClosedRemaining > 0f)
@@ -433,6 +449,7 @@ namespace Orcos4.Gameplay
 
         private MobileTouchControls _mobile;
         private bool Touch => _mobile && _mobile.IsTouchModeActive;
+        private HeroVitals _vitals;
         private bool _endVisible;
         private AudioSource _cues;
         private AudioClip _tick, _begin, _victory, _defeat;
@@ -535,12 +552,12 @@ namespace Orcos4.Gameplay
             var safe=Screen.safeArea;
             float scale=ScaleFor(safe);
             float top=(safe.yMax-pointer.y)/scale;
-            return (safe.xMax-pointer.x)/scale<294f && top>58 && top<99;
+            return (safe.xMax-pointer.x)/scale<332f && top>58 && top<99;
         }
 
         private void OnGUI()
         {
-            if (coopManager && coopManager.IsLobbyOpen) return;
+            if (coopManager && (coopManager.IsLobbyOpen || coopManager.CinematicCapturesInput)) return;
             GUI.depth=0;
             EnsureStyles();
             bool draw=Event.current.type==EventType.Repaint;
@@ -551,6 +568,7 @@ namespace Orcos4.Gameplay
                 DrawEnemyHealthBars();
                 DrawClosestEnemyIndicator();
                 DrawCrosshair();
+                DrawVitalsOverlay();
             }
             var prev=GUI.matrix;
             Rect safe=Screen.safeArea;
@@ -575,6 +593,8 @@ namespace Orcos4.Gameplay
                     DrawToast();
                 }
                 if (!Touch) DrawQuickBar();
+                else if (DrawInteractivePill(new Rect(_width-14f-78f,63,78,30),"II  PAUSA",_colGold,false))
+                    coopLobbyUI?.OpenPause();
             }
             finally { GUI.matrix=prev; }
         }
@@ -628,7 +648,16 @@ namespace Orcos4.Gameplay
             float barX = medallion.xMax - 4f;
             float maxBarW = Mathf.Clamp(_width * 0.20f, 152f, 198f);
             Rect hpRect = new Rect(barX, 20f, maxBarW, 21f);
-            DrawChevronBar(hpRect, 1f, new Color(.06f,.19f,.29f), shortHeroName);
+            if (!_vitals && squadSwitcher) _vitals = squadSwitcher.GetComponent<HeroVitals>();
+            if (_vitals)
+            {
+                float hpFrac = _vitals.HealthNormalized;
+                Color hpCol = hpFrac > .5f ? new Color(.30f,.86f,.42f) : hpFrac > .25f ? new Color(1f,.72f,.22f) : _colCoral;
+                if (_vitals.DamageFlash > .55f) hpCol = Color.Lerp(hpCol, Color.white, (_vitals.DamageFlash - .55f) * 1.6f);
+                string hpLabel = _vitals.IsDown ? $"{shortHeroName}  ·  K.O." : $"{shortHeroName}  {Mathf.CeilToInt(_vitals.Health)}/{Mathf.RoundToInt(_vitals.MaxHealth)}";
+                DrawChevronBar(hpRect, hpFrac, hpCol, hpLabel);
+            }
+            else DrawChevronBar(hpRect, 1f, new Color(.06f,.19f,.29f), shortHeroName);
 
             float manaFrac = combat != null ? combat.ManaNormalized : 1f;
             int curMana = combat != null ? Mathf.RoundToInt(combat.CurrentMana) : 100;
@@ -843,10 +872,12 @@ namespace Orcos4.Gameplay
         private void DrawQuickBar()
         {
             float right=_width-14f;
+            if (DrawInteractivePill(new Rect(right-314,63,72,26),"PAUSA  P",_colGold,false))
+                coopLobbyUI?.OpenPause();
             if (DrawInteractivePill(new Rect(right-236,63,93,26),"OPCIONES  O",_colTurquoise,false))
                 coopLobbyUI?.OpenOptionsFromGame();
             if (DrawInteractivePill(new Rect(right-137,63,71,26),"MENÚ  L",_colTurquoise,false))
-                coopLobbyUI?.SetLobbyOpen(true);
+                coopLobbyUI?.OpenPause();
             if (DrawInteractivePill(new Rect(right-60,63,60,26),"AYUDA  H",_colTurquoise,_showControls))
                 _showControls=!_showControls;
         }
@@ -1109,6 +1140,37 @@ namespace Orcos4.Gameplay
             DrawShadowedLabel(r,label,_phaseStyle,_colSunWhite);
         }
 
+        // Red edge flash when hit, and a knock-out curtain with the respawn countdown.
+        private void DrawVitalsOverlay()
+        {
+            if (!_vitals && squadSwitcher) _vitals = squadSwitcher.GetComponent<HeroVitals>();
+            if (!_vitals) return;
+            float sw=Screen.width, sh=Screen.height;
+            float lowHp = _vitals.IsDown ? 0f : Mathf.Clamp01((.3f - _vitals.HealthNormalized) / .3f) * (.55f + .45f * Mathf.Sin(Time.time * 4f));
+            float edge = Mathf.Max(_vitals.DamageFlash * .55f, lowHp * .35f);
+            if (edge > .01f)
+            {
+                float t = Mathf.Min(sw, sh) * .09f;
+                for (int i = 0; i < 6; i++)
+                {
+                    float a = edge * (1f - i / 6f) * .5f;
+                    var c = new Color(.85f, .05f, .04f, a);
+                    float o = i * t / 6f;
+                    DrawRect(new Rect(0, o, sw, t / 6f), c);
+                    DrawRect(new Rect(0, sh - o - t / 6f, sw, t / 6f), c);
+                    DrawRect(new Rect(o, 0, t / 6f, sh), c);
+                    DrawRect(new Rect(sw - o - t / 6f, 0, t / 6f, sh), c);
+                }
+            }
+            if (!_vitals.IsDown) return;
+            DrawRect(new Rect(0, 0, sw, sh), new Color(.04f, .0f, .01f, .52f));
+            float s = Mathf.Clamp(sh / 720f, .7f, 2f);
+            var big = new GUIStyle(_centerBoldStyle) { fontSize = Mathf.RoundToInt(64 * s) };
+            DrawShadowedLabel(new Rect(0, sh * .36f, sw, 80 * s), "K.O.", big, _colCoral);
+            var sub = new GUIStyle(_centerBoldStyle) { fontSize = Mathf.RoundToInt(22 * s) };
+            DrawShadowedLabel(new Rect(0, sh * .36f + 84 * s, sw, 34 * s), $"Vuelves al muelle en {Mathf.CeilToInt(_vitals.RespawnRemaining)}", sub, _colSunWhite);
+        }
+
         private void DrawToast()
         {
             if (_toastTimer <= 0f || string.IsNullOrEmpty(_toastMessage)) return;
@@ -1188,7 +1250,7 @@ namespace Orcos4.Gameplay
             bool linedUp = target is MonoBehaviour behaviour && behaviour && !target.IsDead;
             bool magic = weapon is MagicWeapon;
             float response = _aimCamera ? _aimCamera.Kick : 0f;
-            float gap = (linedUp ? 4.5f : 7f) + response * 6f;
+            float gap = (linedUp ? 4.5f : 7f) + response * 6f + _crosshairBloom * 14f;
             Color accent = weapon is GiantCigaretteWeapon ? _colEmber : magic ? _colTurquoise : _colGold;
             Color outline = new Color(.015f,.046f,.075f,.86f);
             Color line = linedUp ? new Color(.26f,1f,.88f) : new Color(1f,1f,1f,.95f);
@@ -1217,7 +1279,7 @@ namespace Orcos4.Gameplay
             else
             {
                 float t = Mathf.Clamp01(_hitMarkerTimer / (_hitMarkerKill ? .28f : .16f));
-                Color hit = _hitMarkerKill ? _colCoral : new Color(1f,.91f,.58f);
+                Color hit = _hitMarkerKill ? _colCoral : _headshotMarkerTimer > 0f ? _colGold : new Color(1f,.91f,.58f);
                 hit.a = Mathf.Clamp01(t*3);
                 GUIUtility.RotateAroundPivot(45f, c);
                 Mark((_hitMarkerKill ? 6f : 4f) + 7f * (1f - t), _hitMarkerKill ? 12 : 8, _hitMarkerKill ? 3.2f : 2.4f, hit, true);

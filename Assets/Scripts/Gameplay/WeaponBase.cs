@@ -25,6 +25,8 @@ namespace Orcos4.Gameplay
         public float primaryCooldown = 0.35f;
         public float secondaryCooldown = 2.4f;
         public float secondaryManaCost = 0f;
+        /// <summary>Mana spent by each primary attack (the staff bolts); 0 = free.</summary>
+        public float primaryManaCost = 0f;
 
         [Header("Socket Alignment")]
         public Vector3 gripPositionOffset = Vector3.zero;

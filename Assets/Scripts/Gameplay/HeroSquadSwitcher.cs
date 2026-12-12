@@ -197,6 +197,14 @@ namespace Orcos4.Gameplay
             }
         }
 
+        /// <summary>Brings the active hero back at the quay spawn (after a knock-out).</summary>
+        internal void RespawnActiveHero()
+        {
+            if (_activeHeroIndex < 0 || spawnPoint == null) return;
+            int weapon = _activeCombat != null ? _activeCombat.ActiveWeaponIndex : roster[_activeHeroIndex].defaultWeaponIndex;
+            SwitchToHero(_activeHeroIndex, spawnPoint.position, spawnPoint.rotation, weapon, true);
+        }
+
         internal void ResetForMatch()
         {
             if (_activeHeroIndex < 0 || spawnPoint == null) return;

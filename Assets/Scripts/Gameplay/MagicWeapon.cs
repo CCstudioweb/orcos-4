@@ -67,6 +67,8 @@ namespace Orcos4.Gameplay
             if (primaryCooldown <= 0f || Mathf.Approximately(primaryCooldown, 0.35f)) primaryCooldown = 0.26f;
             if (secondaryCooldown <= 0f || secondaryCooldown < 4.5f) secondaryCooldown = 5.0f;
             if (secondaryManaCost <= 0f) secondaryManaCost = 35f;
+            // Bolts cost mana so the staff can't be spammed forever: ~12 shots from full, then a short breather.
+            if (primaryManaCost <= 0f) primaryManaCost = 8f;
 
             if (muzzleSocket == null)
             {

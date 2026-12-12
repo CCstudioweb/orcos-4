@@ -379,6 +379,15 @@ namespace Orcos4.Characters
             }
         }
 
+        /// <summary>Rifle reload: plays the ranged gesture on the upper-body layer (the weapon adds its own procedural mag-swap tilt).</summary>
+        public void TriggerReloadAnim()
+        {
+            if (_animator == null || !_hasRangedTrigger) return;
+            if (_hasMeleeTrigger) _animator.ResetTrigger(_triggerMeleeHash);
+            if (_hasThrustTrigger) _animator.ResetTrigger(_triggerThrustHash);
+            _animator.SetTrigger(_triggerRangedHash);
+        }
+
         public void TriggerRangedAnim()
         {
             if (_animator != null && _hasRangedTrigger)

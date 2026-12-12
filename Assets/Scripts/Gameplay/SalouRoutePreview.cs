@@ -20,6 +20,8 @@ namespace Orcos4.Gameplay
         private readonly List<Color32> _tints = new(2200);
         private readonly List<int> _indices = new(4400);
         private readonly RaycastHit[] _hits = new RaycastHit[12];
+        /// <summary>Set by the map presentation: draw both lanes even outside prep / before wave 2.</summary>
+        public bool ShowAllRoutes { get; set; }
 
         private void Start()
         {
@@ -40,9 +42,11 @@ namespace Orcos4.Gameplay
 
         private void LateUpdate()
         {
-            if (!_wave || !_wave.MatchStarted || _wave.State!=MatchState.Prep || (_coop && _coop.IsLobbyOpen)) return;
+            if (!_wave) return;
+            if (!ShowAllRoutes && (!_wave.MatchStarted || _wave.State!=MatchState.Prep || (_coop && _coop.IsLobbyOpen))) return;
+            if (ShowAllRoutes) _navigation.EnsureBaked();
             Vector3[] dorimar = _navigation.CachedDorimarRoute;
-            Vector3[] jet = _wave.CurrentWave > 1 ? _navigation.CachedJetSkiRoute : null;
+            Vector3[] jet = _wave.CurrentWave > 1 || ShowAllRoutes ? _navigation.CachedJetSkiRoute : null;
             if (_dorimar!=dorimar || _jet!=jet)
             {
                 _dorimar=dorimar;

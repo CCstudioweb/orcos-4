@@ -54,6 +54,14 @@ namespace Orcos4.Multiplayer
         private readonly Color _colMuted = new Color(0.70f, 0.82f, 0.92f, 1.00f);
         private readonly Color _colDarkText = new Color(0.04f, 0.09f, 0.16f, 1.00f);
 
+        // Front-end flow: title splash -> main menu -> hero roster (match start)
+        private enum MenuScreen { Splash, Main, Roster }
+        private MenuScreen _screen = MenuScreen.Splash;
+        private float _screenAt;
+        private SalouMapIntroCinematic _intro;
+        private SalouTutorialDirector _tutorial;
+        private const string BuildLabel = "v14";
+
         // UI state
         private string _playerNameInput = "Javier";
         private string _roomNameInput = "Port de Salou";
@@ -133,7 +141,10 @@ namespace Orcos4.Multiplayer
                 squadSwitcher.TrySwitchToIndex(_selectedHeroIndex);
             }
             EnsureHeroIntroAudio();
-            if (coopManager != null && coopManager.IsLobbyOpen)
+            bool invited = coopManager != null && !string.IsNullOrEmpty(coopManager.PendingInviteRoomCode);
+            _screen = openLobbyOnStart && !invited ? MenuScreen.Splash : MenuScreen.Roster;
+            _screenAt = Time.unscaledTime;
+            if (coopManager != null && coopManager.IsLobbyOpen && _screen == MenuScreen.Roster)
             {
                 PlayHeroIntroVoice(_selectedHeroIndex);
             }
@@ -154,6 +165,8 @@ namespace Orcos4.Multiplayer
             if (squadSwitcher == null) squadSwitcher = FindAnyObjectByType<HeroSquadSwitcher>();
             if (waveManager == null) waveManager = FindAnyObjectByType<SalouWaveManager>();
             if (audioSettings == null) audioSettings = FindAnyObjectByType<SalouAudioSettings>();
+            if (waveManager != null && _intro == null) _intro = waveManager.GetComponent<SalouMapIntroCinematic>();
+            if (waveManager != null && _tutorial == null) _tutorial = waveManager.GetComponent<SalouTutorialDirector>();
             if (orbitCamera == null && Camera.main != null)
             {
                 orbitCamera = Camera.main.GetComponent<ThirdPersonOrbitCamera>();
@@ -180,9 +193,37 @@ namespace Orcos4.Multiplayer
             SyncPendingInviteCode();
 
             var kb = Keyboard.current;
+            bool onTitle = OnTitle;
+            if (_intro) _intro.AttractMode = onTitle && !_intro.IsPlaying;
+            if (_intro && _intro.IsPlaying && coopManager.IsLobbyOpen) return; // menu preview owns input
+            if (coopManager.IsInRoom && _screen != MenuScreen.Roster) GoTo(MenuScreen.Roster);
+            if (onTitle && !_showRooms && !_showOptions && !_isTypingInTextField)
+            {
+                bool pressed = (kb != null && kb.anyKey.wasPressedThisFrame) ||
+                               (Mouse.current != null && Mouse.current.leftButton.wasPressedThisFrame) ||
+                               (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.wasPressedThisFrame);
+                if (_screen == MenuScreen.Splash && pressed && Time.unscaledTime - _screenAt > .4f) { GoTo(MenuScreen.Main); return; }
+                if (_screen == MenuScreen.Main && kb != null && (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame)) { GoTo(MenuScreen.Roster); return; }
+            }
+            if (coopManager.IsLobbyOpen && _screen == MenuScreen.Roster && kb != null && kb.escapeKey.wasPressedThisFrame &&
+                !_showOptions && !_showRooms && waveManager && !waveManager.MatchStarted)
+            {
+                GoTo(MenuScreen.Main);
+                return;
+            }
             if (!coopManager.GameplayInputBlocked && kb != null && kb.oKey.wasPressedThisFrame)
             {
                 OpenOptionsFromGame();
+                return;
+            }
+            if (kb != null && kb.pKey.wasPressedThisFrame && !_isTypingInTextField && waveManager && waveManager.MatchStarted && !waveManager.MatchOver)
+            {
+                if (!coopManager.IsLobbyOpen && !coopManager.GameplayInputBlocked) { OpenPause(); return; }
+                if (coopManager.IsLobbyOpen && _showPause && !_showOptions) { SetLobbyOpen(false); return; }
+            }
+            if (coopManager.IsLobbyOpen && _showPause && !_showOptions && !_showRooms && kb != null && kb.escapeKey.wasPressedThisFrame)
+            {
+                SetLobbyOpen(false);
                 return;
             }
             if (coopManager.IsLobbyOpen && kb != null && kb.escapeKey.wasPressedThisFrame && (_showOptions || _showRooms))
@@ -199,7 +240,7 @@ namespace Orcos4.Multiplayer
                     if (_showOptions) CloseOptions(); else _showOptions=true;
                     return;
                 }
-                if (!_showRooms && !_showOptions)
+                if (!_showRooms && !_showOptions && _screen == MenuScreen.Roster)
                 {
                     if (kb.leftArrowKey.wasPressedThisFrame) SelectHero(_heroDisplayOrder[(_heroSlot+4)%5]);
                     if (kb.rightArrowKey.wasPressedThisFrame) SelectHero(_heroDisplayOrder[(_heroSlot+1)%5]);
@@ -210,7 +251,11 @@ namespace Orcos4.Multiplayer
             {
                 // Don't accidentally close the pre-match waiting lobby via keyboard before picking a hero/clicking start
                 bool canClose = waveManager == null || waveManager.MatchStarted;
-                if (!coopManager.IsLobbyOpen || canClose)
+                if (!coopManager.IsLobbyOpen && waveManager && waveManager.MatchStarted)
+                {
+                    OpenPause();
+                }
+                else if (!coopManager.IsLobbyOpen || canClose)
                 {
                     SetLobbyOpen(!coopManager.IsLobbyOpen);
                 }
@@ -237,7 +282,7 @@ namespace Orcos4.Multiplayer
                 }
 
                 // WebGL autoplay unlock: if default Nacho intro was blocked on frame 0 before first user tap, play on first gesture!
-                if (_pendingInitialHeroIntro && _heroIntroSource != null && !_heroIntroSource.isPlaying && DetectAnyGestureThisFrame())
+                if (_screen == MenuScreen.Roster && _pendingInitialHeroIntro && _heroIntroSource != null && !_heroIntroSource.isPlaying && DetectAnyGestureThisFrame())
                 {
                     _pendingInitialHeroIntro = false;
                     PlayHeroIntroVoice(_selectedHeroIndex);
@@ -308,6 +353,15 @@ namespace Orcos4.Multiplayer
 
         private bool _returnToGame;
 
+        /// <summary>Pause screen (solo freezes the match; in co-op the team keeps playing).</summary>
+        public void OpenPause()
+        {
+            if (!waveManager || !waveManager.MatchStarted) return;
+            SetLobbyOpen(true);
+            _showRooms = _showOptions = false;
+            _showPause = true;
+        }
+
         public void OpenOptionsFromGame()
         {
             SetLobbyOpen(true);
@@ -329,6 +383,7 @@ namespace Orcos4.Multiplayer
                 squadSwitcher.TrySwitchToIndex(_selectedHeroIndex);
             _showRooms = open && coopManager.IsInRoom;
             _showOptions = _returnToGame = false;
+            if (!open) _showPause = false;
             coopManager.IsLobbyOpen = open;
             _wasLobbyOpenLastFrame = open;
             _isTypingInTextField = false;
@@ -425,11 +480,10 @@ namespace Orcos4.Multiplayer
             if (_heroIntroSource == null || heroIndex < 0 || heroIndex >= _heroIntroClips.Length) return;
             AudioClip clip = _heroIntroClips[heroIndex];
             if (clip == null) return;
-            _heroIntroSource.Stop();
-            _heroIntroSource.clip = clip;
-            _heroIntroSource.volume = audioSettings != null ? audioSettings.EffectiveSfxVolume : 0.96f;
-            _heroIntroSource.Play();
-            if (_heroIntroSource.isPlaying)
+            float heroVol = audioSettings != null ? audioSettings.EffectiveSfxVolume : 0.96f;
+            var director = SalouVoiceDirector.Resolve();
+            if (director.IsSpeaking && director.PlayingKind == SalouVoiceDirector.Kind.Hero) director.StopAll(); // a new pick replaces the old line
+            if (director.Play(clip, SalouVoiceDirector.Kind.Hero, heroVol))
             {
                 _pendingInitialHeroIntro = false;
             }
@@ -530,7 +584,11 @@ namespace Orcos4.Multiplayer
             GUI.depth = -100;
             EnsureStyles();
 
-            if (coopManager.IsLobbyOpen)
+            if (coopManager.IsLobbyOpen && _intro && _intro.IsPlaying)
+            {
+                _isTypingInTextField = false;
+            }
+            else if (coopManager.IsLobbyOpen)
             {
                 DrawLobbyModal();
 
@@ -546,11 +604,13 @@ namespace Orcos4.Multiplayer
             }
         }
 
-        internal bool ShowPreview => coopManager && coopManager.IsLobbyOpen && squadSwitcher &&
+        internal bool OnTitle => coopManager && coopManager.IsLobbyOpen && _screen != MenuScreen.Roster &&
+            (!waveManager || !waveManager.MatchStarted);
+        internal bool ShowPreview => _screen == MenuScreen.Roster && coopManager && coopManager.IsLobbyOpen && squadSwitcher &&
             (!waveManager || !waveManager.MatchStarted) && Screen.width > 1.18f * Screen.height;
         internal float PreviewViewportX => .745f;
         private SalouLobbyShowcase _showcase;
-        private bool _showRooms, _showOptions, _clearFocus;
+        private bool _showRooms, _showOptions, _clearFocus, _showPause;
         private Texture2D _veil, _fade;
         private GUIStyle _display, _caption, _body;
         private Font _heavyFont, _boldFont, _bodyFont;
@@ -630,9 +690,12 @@ namespace Orcos4.Multiplayer
             bool narrow=safe.width<=safe.height*1.18f;
             float scale=narrow ? Mathf.Min(safe.width/558f,safe.height/770f) : Mathf.Min(safe.width/1000f,safe.height/670f);
             float w=safe.width/scale,h=safe.height/scale;
-            GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),_veil);
+            bool splash = OnTitle && _screen == MenuScreen.Splash && !_showRooms && !_showOptions;
+            if (!splash) GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),_veil);
             GUI.DrawTexture(new Rect(0,Screen.height*.72f,Screen.width,Screen.height*.28f),_fade);
-            if(narrow || _showRooms || _showOptions || !ShowPreview)
+            if (splash) DrawSolidRect(new Rect(0,0,Screen.width,Screen.height),new Color(.01f,.04f,.09f,.3f));
+            else if (OnTitle && !narrow && !_showRooms && !_showOptions) { }
+            else if(narrow || _showRooms || _showOptions || !ShowPreview)
                 DrawSolidRect(new Rect(0,0,Screen.width,Screen.height),new Color(.01f,.052f,.10f,narrow?.96f:.65f));
             GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x,Screen.height-safe.yMax),Quaternion.identity,new Vector3(scale,scale,1));
             try
@@ -640,6 +703,8 @@ namespace Orcos4.Multiplayer
                 if (_clearFocus) { GUI.FocusControl(null); _clearFocus=false; }
                 if(_showRooms) DrawRooms(w,h,narrow);
                 else if(_showOptions) DrawSettings(w,h);
+                else if(OnTitle) DrawTitle(w,h,narrow);
+                else if(_showPause && waveManager && waveManager.MatchStarted) DrawPause(w,h,narrow);
                 else DrawRoster(w,h,narrow);
             }
             finally { GUI.matrix=prev; }
@@ -652,6 +717,9 @@ namespace Orcos4.Multiplayer
             float y=(h-(narrow?736f:640f))*.5f;
             if(MenuButton(new Rect(w-144f,narrow?12f:22f,118f,42f),audioSettings && audioSettings.allMuted?"SIN AUDIO":"OPCIONES",size:18))
                 _showOptions=true;
+            if(waveManager && !waveManager.MatchStarted && !coopManager.IsInRoom &&
+               MenuButton(new Rect(w-272f,narrow?12f:22f,118f,42f),"MENÚ",size:18))
+                GoTo(MenuScreen.Main);
 
             // Hand-set title block in the same gold and marine blue as the match HUD.
             Type(new Rect(x+3,y,width-110,24),"PORT DE SALOU    /    COSTA DAURADA",17,_teal);
@@ -722,6 +790,142 @@ namespace Orcos4.Multiplayer
 
         private int _heroSlot => Array.IndexOf(_heroDisplayOrder,_selectedHeroIndex);
 
+        private void GoTo(MenuScreen screen)
+        {
+            if (_screen == screen) return;
+            _screen = screen;
+            _screenAt = Time.unscaledTime;
+            _clearFocus = true;
+            if (screen == MenuScreen.Roster && coopManager && coopManager.IsLobbyOpen && _pendingInitialHeroIntro)
+                PlayHeroIntroVoice(_selectedHeroIndex);
+        }
+
+        private void DrawPause(float w,float h,bool narrow)
+        {
+            bool solo=!coopManager.IsInRoom;
+            float pw=narrow?w-40f:440f, ph=solo?478f:424f;
+            float px=(w-pw)*.5f, py=(h-ph)*.5f;
+            Panel(new Rect(px,py,pw,ph),new Color(.02f,.07f,.14f,.97f),16);
+            Panel(new Rect(px,py,pw,5),_colGold,3);
+            Type(new Rect(px,py+22,pw,56),solo?"PAUSA":"MENÚ",52,_colSunWhite,TextAnchor.MiddleCenter,2);
+            Type(new Rect(px,py+76,pw,24),solo?"La partida está detenida":"El equipo sigue jugando mientras miras el menú",15,_colMuted,TextAnchor.MiddleCenter,0);
+            float y=py+112, x=px+30, bw=pw-60;
+            if (waveManager)
+            {
+                Type(new Rect(x,y,bw,22),$"OLEADA {waveManager.CurrentWave} / {waveManager.TotalWaves}",18,_teal);
+                Type(new Rect(x,y,bw,22),$"FISURA {waveManager.RiftHealth}    ·    ORO {waveManager.Gold}    ·    BAJAS {waveManager.TotalKills}",15,_colMuted,TextAnchor.MiddleRight,0);
+            }
+            y+=40;
+            if (MenuButton(new Rect(x,y,bw,54),"CONTINUAR",true,size:24)) { SetLobbyOpen(false); return; }
+            y+=64;
+            if (MenuButton(new Rect(x,y,bw,46),"CAMBIAR DE HÉROE",size:19)) { _showPause=false; GoTo(MenuScreen.Roster); }
+            y+=54;
+            if (MenuButton(new Rect(x,y,bw,46),"OPCIONES",size:19)) _showOptions=true;
+            y+=54;
+            if (MenuButton(new Rect(x,y,bw,46),"PRESENTACIÓN DEL MAPA",size:19) && _intro) _intro.Play(true);
+            y+=54;
+            if (solo)
+            {
+                if (MenuButton(new Rect(x,y,bw,46),"SALIR AL MENÚ PRINCIPAL",size:19))
+                {
+                    _showPause=false;
+                    if (_tutorial) _tutorial.Cancel();
+                    ReturnToSelection();
+                    GoTo(MenuScreen.Main);
+                    return;
+                }
+                y+=54;
+            }
+            Type(new Rect(px,py+ph-34,pw,22),Application.isMobilePlatform?"":"[P] o [Esc] para continuar",14,_colMuted,TextAnchor.MiddleCenter,0);
+        }
+
+        private void DrawLogo(float x, float y, int size, bool centered, float centerX = 0f)
+        {
+            Type(new Rect(0,0,1,1),"",size,_colSunWhite,weight:2); // primes the display font size
+            _display.fontSize=size;
+            float ow=_display.CalcSize(new GUIContent("ORCOS")).x;
+            float fw=_display.CalcSize(new GUIContent("4")).x;
+            if (centered) x=centerX-(ow+8+fw)*.5f;
+            Type(new Rect(x,y,ow+24,size*1.12f),"ORCOS",size,_colSunWhite,weight:2);
+            Type(new Rect(x+ow+8,y,fw+24,size*1.12f),"4",size,_colGold,weight:2);
+        }
+
+        private void DrawTitle(float w,float h,bool narrow)
+        {
+            bool armed=Time.unscaledTime-_screenAt>.3f;
+            bool touch=Application.isMobilePlatform;
+            if (_screen==MenuScreen.Splash)
+            {
+                float cx=w*.5f;
+                int logo=narrow?118:150;
+                float y=h*(narrow?.28f:.25f);
+                // Soft cinematic band so the logo reads over the bright harbour.
+                for (int i=0;i<24;i++)
+                {
+                    float t=i/23f, a=.42f*Mathf.Sin(t*Mathf.PI);
+                    DrawSolidRect(new Rect(0,y-70+i*((logo*1.25f+150)/24f),w,(logo*1.25f+150)/24f+1),new Color(.01f,.035f,.08f,a));
+                }
+                Type(new Rect(cx-300,y-30,600,26),"PORT DE SALOU    /    COSTA DAURADA",narrow?16:19,_teal,TextAnchor.MiddleCenter);
+                DrawLogo(0,y,logo,true,cx);
+                float by=y+logo*1.24f;
+                DrawSolidRect(new Rect(cx-32,by,64,5),_colCoral);
+                Type(new Rect(cx-300,by+14,600,30),"Defiende la fisura del Nàutic",narrow?18:22,_colMuted,TextAnchor.MiddleCenter,0);
+                var pc=_colSunWhite; pc.a=.5f+.5f*Mathf.Abs(Mathf.Sin(Time.unscaledTime*2.2f));
+                Type(new Rect(cx-300,h*.76f,600,36),touch?"TOCA PARA EMPEZAR":"PULSA CUALQUIER TECLA",narrow?22:27,pc,TextAnchor.MiddleCenter);
+                Type(new Rect(cx-340,h-46,680,22),"1 – 4 JUGADORES    ·    COOPERATIVO ONLINE    ·    PC Y MÓVIL",14,_colMuted,TextAnchor.MiddleCenter);
+                Type(new Rect(w-130,h-46,104,22),BuildLabel,14,_colMuted,TextAnchor.MiddleRight,0);
+                return;
+            }
+
+            float width=narrow?506f:Mathf.Min(470f,w*.42f);
+            float x=narrow?(w-width)*.5f:Mathf.Clamp(w*.053f,38f,130f);
+            float top=(h-(narrow?640f:600f))*.5f, yy=top;
+            Type(new Rect(x+3,yy,width,24),"PORT DE SALOU    /    COSTA DAURADA",17,_teal);
+            DrawLogo(x-3,yy+12,91,false);
+            DrawSolidRect(new Rect(x+2,yy+112,50,4),_colCoral);
+            Type(new Rect(x+66,yy+100,width-64,28),"Defiende la fisura del Nàutic",18,_colMuted,weight:0);
+            yy+=160;
+            bool inRoom=coopManager.IsInRoom;
+            if (MenuButton(new Rect(x,yy,width,58),"JUGAR",true,size:26) && armed) GoTo(MenuScreen.Roster);
+            yy+=70;
+            var tr=new Rect(x,yy,width,50);
+            if (MenuButton(tr,"TUTORIAL",size:20) && armed && _tutorial && !inRoom)
+            {
+                _tutorial.Begin();
+                SetLobbyOpen(false);
+                return;
+            }
+            bool done=SalouTutorialDirector.HasCompleted;
+            if (!done)
+            {
+                Panel(new Rect(tr.xMax-132,tr.y+13,116,24),_colGold,6);
+                Type(new Rect(tr.xMax-132,tr.y+13,116,24),"RECOMENDADO",14,_ink,TextAnchor.MiddleCenter);
+            }
+            else Type(new Rect(tr.xMax-150,tr.y,134,tr.height),"COMPLETADO",14,_colEmerald,TextAnchor.MiddleRight);
+            yy+=60;
+            if (MenuButton(new Rect(x,yy,width,50),"COOPERATIVO    ·    2 – 4 JUGADORES",size:20) && armed)
+            { _showRooms=true; TriggerRefreshRooms(); }
+            yy+=60;
+            if (MenuButton(new Rect(x,yy,width,50),"PRESENTACIÓN DEL MAPA",size:20) && armed && _intro) _intro.Play(true);
+            yy+=60;
+            if (MenuButton(new Rect(x,yy,width,50),"OPCIONES",size:20) && armed) _showOptions=true;
+            yy+=68;
+            Type(new Rect(x,yy,width,22),touch?"Joystick para moverte  ·  botones para atacar y poner trampas"
+                :"WASD moverse  ·  Clic atacar  ·  B trampas  ·  G empezar oleada",14,_colMuted,weight:0);
+
+            if (!narrow)
+            {
+                float cw=336,ch=132,cx=w-cw-34,cy=h-ch-40;
+                Panel(new Rect(cx,cy,cw,ch),new Color(.02f,.07f,.14f,.84f),12);
+                Panel(new Rect(cx,cy,4,ch),_colGold,2);
+                Type(new Rect(cx+20,cy+14,cw-30,20),"MAPA 1",15,_teal);
+                Type(new Rect(cx+20,cy+34,cw-30,38),"PORT ESPORTIU DE SALOU",28,_colSunWhite,weight:2);
+                Type(new Rect(cx+20,cy+76,cw-30,20),$"{(waveManager?waveManager.TotalWaves:5)} oleadas    ·    2 entradas enemigas",15,_colMuted,weight:0);
+                Type(new Rect(cx+20,cy+98,cw-30,20),"Jefe final: Jordi Uget, Gerente del Náutico",15,_colCoral,weight:0);
+            }
+            Type(new Rect(w-130,h-30,104,20),BuildLabel,13,_colMuted,TextAnchor.MiddleRight,0);
+        }
+
         private void NameField(Rect rect)
         {
             GUI.SetNextControlName("CoopPlayerName");
@@ -735,7 +939,7 @@ namespace Orcos4.Multiplayer
             float width=narrow?520:918;
             float x=(w-width)/2,y=(h-566)/2;
             Type(new Rect(x,y,width-195,54),"COOPERATIVO",44,_colSunWhite,weight:2);
-            if(MenuButton(new Rect(x+width-172,y+6,172,42),"VOLVER A HÉROES",size:17))
+            if(MenuButton(new Rect(x+width-172,y+6,172,42),"VOLVER",size:17))
             { _showRooms=false; _isTypingInTextField=false;GUI.FocusControl(null); }
             y+=72;
             Type(new Rect(x,y,120,40),"TU NOMBRE",18,_teal);
