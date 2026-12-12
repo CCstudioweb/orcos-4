@@ -654657,7 +654657,7 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Gameplay.SalouMusicPlayer
   menuMusicClip: {fileID: 0}
   menuResourcesPath: Audio/SalouMenuMusic
-  menuVolume: 0.55
+  menuVolume: 0.2
   soundtrackClip: {fileID: 0}
   resourcesClipPath: Audio/SalouSoundtrack
   volume: 0.45

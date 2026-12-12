@@ -16,10 +16,10 @@ namespace Orcos4.Gameplay
     [RequireComponent(typeof(AudioSource))]
     public class SalouMusicPlayer : MonoBehaviour
     {
-        [Header("Menu / Character Select Music (Pitis en Salou)")]
+        [Header("Menu / Character Select Music (Instrumental Background)")]
         public AudioClip menuMusicClip;
         public string menuResourcesPath = "Audio/SalouMenuMusic";
-        [Range(0f, 1f)] public float menuVolume = 0.55f;
+        [Range(0f, 1f)] public float menuVolume = 0.20f;
 
         [Header("In-Game Battle Soundtrack (Optional)")]
         public AudioClip soundtrackClip;
