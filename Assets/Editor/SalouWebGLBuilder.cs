@@ -4,6 +4,8 @@ using System.IO;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 
 public static class SalouWebGLBuilder
 {
@@ -79,6 +81,32 @@ public static class SalouWebGLBuilder
         PlayerSettings.WebGL.nameFilesAsHashes = false;
         PlayerSettings.WebGL.debugSymbolMode = WebGLDebugSymbolMode.Off;
         PlayerSettings.WebGL.showDiagnostics = false;
+
+        // Guarantee rock-solid WebGL 2 URP rendering (never null defaultRP, no HDR/MSAA offscreen blit failure)
+        var pcRp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/PC_RPAsset.asset");
+        var mobRp = AssetDatabase.LoadAssetAtPath<UniversalRenderPipelineAsset>("Assets/Settings/Mobile_RPAsset.asset");
+        if (GraphicsSettings.defaultRenderPipeline == null && pcRp != null)
+        {
+            GraphicsSettings.defaultRenderPipeline = pcRp;
+        }
+        if (mobRp != null)
+        {
+            mobRp.supportsHDR = false;
+            mobRp.msaaSampleCount = 1;
+            mobRp.renderScale = 1.0f;
+            mobRp.supportsCameraDepthTexture = true;
+            mobRp.supportsCameraOpaqueTexture = true;
+            EditorUtility.SetDirty(mobRp);
+        }
+        var urpGlobal = GraphicsSettings.GetSettingsForRenderPipeline<UniversalRenderPipeline>();
+        if (urpGlobal != null)
+        {
+            var so = new SerializedObject(urpGlobal);
+            var p = so.FindProperty("m_StripUnusedPostProcessingVariants");
+            if (p != null) p.boolValue = false;
+            so.ApplyModifiedPropertiesWithoutUndo();
+            EditorUtility.SetDirty(urpGlobal);
+        }
     }
 
     private static void EnsureWebGLShaderWarmupPrefab()

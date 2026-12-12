@@ -77,10 +77,39 @@ namespace Orcos4.Characters
         private float _smoothedAnimSpeed;
         private int _overrideNextThrustAsMeleeFrame = -1;
 
+        // Virtual touch input state (fed each frame by MobileTouchControls when active)
+        private Vector2 _virtualMoveInput;
+        private bool _virtualSprintHeld;
+        private bool _virtualJumpQueued;
+        private bool _virtualJumpHeld;
+        private bool _virtualDashQueued;
+
         public bool IsGrounded => _cc != null && _cc.isGrounded;
         public bool IsDashing => _dashTimer > 0f;
         public float DashCooldownRemaining => Mathf.Max(0f, _dashCooldownTimer);
         public float DashCooldownNormalized => dashCooldown > 0.001f ? Mathf.Clamp01(_dashCooldownTimer / dashCooldown) : 0f;
+
+        public void SetVirtualMoveInput(Vector2 move, bool sprint)
+        {
+            _virtualMoveInput = Vector2.ClampMagnitude(move, 1f);
+            _virtualSprintHeld = sprint;
+        }
+
+        public void QueueVirtualJump(bool held)
+        {
+            _virtualJumpQueued = true;
+            _virtualJumpHeld = held;
+        }
+
+        public void SetVirtualJumpHeld(bool held)
+        {
+            _virtualJumpHeld = held;
+        }
+
+        public void QueueVirtualDash()
+        {
+            _virtualDashQueued = true;
+        }
 
         private void Awake()
         {
@@ -228,10 +257,16 @@ namespace Orcos4.Characters
 
             var kb = Keyboard.current;
             Vector2 moveInput = lobbyOpen ? Vector2.zero : ReadMoveInput(kb);
-            bool sprintHeld = !lobbyOpen && kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed);
-            bool jumpPressed = !lobbyOpen && kb != null && kb.spaceKey.wasPressedThisFrame;
-            bool jumpHeld = !lobbyOpen && kb != null && kb.spaceKey.isPressed;
-            bool dashPressed = !lobbyOpen && kb != null && (kb.leftCtrlKey.wasPressedThisFrame || kb.rightCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame);
+            if (!lobbyOpen && _virtualMoveInput.sqrMagnitude > 0.0025f)
+            {
+                moveInput = Vector2.ClampMagnitude(moveInput + _virtualMoveInput, 1f);
+            }
+            bool sprintHeld = !lobbyOpen && ((kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed)) || _virtualSprintHeld);
+            bool jumpPressed = !lobbyOpen && ((kb != null && kb.spaceKey.wasPressedThisFrame) || _virtualJumpQueued);
+            bool jumpHeld = !lobbyOpen && ((kb != null && kb.spaceKey.isPressed) || _virtualJumpHeld);
+            bool dashPressed = !lobbyOpen && ((kb != null && (kb.leftCtrlKey.wasPressedThisFrame || kb.rightCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame)) || _virtualDashQueued);
+            _virtualJumpQueued = false;
+            _virtualDashQueued = false;
 
             Camera main = Camera.main;
             Transform cam = main != null ? main.transform : null;

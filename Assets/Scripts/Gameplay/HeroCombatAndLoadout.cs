@@ -42,11 +42,23 @@ namespace Orcos4.Gameplay
         private float _manaRegenPauseTimer;
         private float _channelFacingAnimTimer;
 
+        // Virtual touch combat controls (fed by MobileTouchControls when active)
+        private bool _virtualPrimaryHeld;
+        private bool _virtualSecondaryHeld;
+        private bool _virtualSecondaryPressed;
+
         public int ActiveWeaponIndex => _activeWeaponIndex;
         public WeaponBase ActiveWeapon => _activeWeapon;
         public float CurrentMana => _currentMana;
         public float MaxMana => maxMana;
         public float ManaNormalized => maxMana > 0.001f ? Mathf.Clamp01(_currentMana / maxMana) : 0f;
+
+        public void SetVirtualCombatInput(bool primaryHeld, bool secondaryHeld, bool secondaryPressed)
+        {
+            _virtualPrimaryHeld = primaryHeld;
+            _virtualSecondaryHeld = secondaryHeld;
+            if (secondaryPressed) _virtualSecondaryPressed = true;
+        }
 
         private void Awake()
         {
@@ -259,13 +271,18 @@ namespace Orcos4.Gameplay
                 return;
             }
 
-            if (_activeWeapon == null || mouse == null) return;
+            if (_activeWeapon == null) return;
+
+            bool primaryHeld = _virtualPrimaryHeld || (mouse != null && mouse.leftButton.isPressed);
+            bool secondaryHeld = _virtualSecondaryHeld || (mouse != null && mouse.rightButton.isPressed);
+            bool secondaryPressed = _virtualSecondaryPressed || (mouse != null && mouse.rightButton.wasPressedThisFrame);
+            _virtualSecondaryPressed = false;
 
             // RMB Secondary: supports BOTH Hold-to-Channel Mana Flamethrower AND Classic One-Shot Specials!
             bool isChannelingNow = false;
             if (_activeWeapon.SupportsSecondaryChannel)
             {
-                if (mouse.rightButton.isPressed)
+                if (secondaryHeld)
                 {
                     Vector3 aimPoint = ResolveAimPoint();
                     isChannelingNow = _activeWeapon.TrySecondaryChannel(transform, aimPoint, _orbitCam, dt, this);
@@ -293,7 +310,7 @@ namespace Orcos4.Gameplay
                     if (_locomotion != null) _locomotion.SetChannelingAnim(false);
                 }
             }
-            else if (mouse.rightButton.wasPressedThisFrame && _activeWeapon.CanSecondary)
+            else if (secondaryPressed && _activeWeapon.CanSecondary)
             {
                 Vector3 aimPoint = ResolveAimPoint();
                 if (_activeWeapon.TrySecondaryAttack(transform, aimPoint, _orbitCam))
@@ -304,7 +321,7 @@ namespace Orcos4.Gameplay
             }
 
             // LMB Primary Attack (hold-friendly for fluid melee thrust/combo & rapid magic bolts)
-            if (!isChannelingNow && mouse.leftButton.isPressed && _activeWeapon.CanPrimary)
+            if (!isChannelingNow && primaryHeld && _activeWeapon.CanPrimary)
             {
                 Vector3 aimPoint = ResolveAimPoint();
                 if (_activeWeapon.TryPrimaryAttack(transform, aimPoint, _orbitCam))

@@ -2,6 +2,7 @@ using Orcos4.Characters;
 using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
+using UnityEngine.Rendering.Universal;
 
 namespace Orcos4.Gameplay
 {
@@ -58,6 +59,21 @@ namespace Orcos4.Gameplay
             _currentDistance = distance;
             TryAutoFindTarget();
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // Guarantee direct WebGL 2 backbuffer rendering (no stripped UberPost / SMAA / HDR offscreen blit failure)
+            if (_camera != null)
+            {
+                _camera.allowHDR = false;
+                _camera.allowMSAA = false;
+                var ucd = _camera.GetComponent<UniversalAdditionalCameraData>();
+                if (ucd != null)
+                {
+                    ucd.renderPostProcessing = false;
+                    ucd.antialiasing = AntialiasingMode.None;
+                }
+            }
+#endif
+
             if (target != null)
             {
                 _yaw = target.eulerAngles.y;
@@ -96,6 +112,12 @@ namespace Orcos4.Gameplay
         public void AddShake(float amount)
         {
             _shakeTrauma = Mathf.Clamp01(_shakeTrauma + amount);
+        }
+
+        public void AddTouchLookDelta(Vector2 delta)
+        {
+            _yaw += delta.x * mouseSensitivity * 1.55f;
+            _pitch = Mathf.Clamp(_pitch - delta.y * mouseSensitivity * 1.55f, minPitch, maxPitch);
         }
 
         public void SetCursorLocked(bool locked)
@@ -162,8 +184,9 @@ namespace Orcos4.Gameplay
             var mouse = Mouse.current;
 
 #if UNITY_WEBGL && !UNITY_EDITOR
-            // In WebGL, lock cursor on user canvas click when lobby is closed
-            if (!_cursorLocked && mouse != null && mouse.leftButton.wasPressedThisFrame)
+            // In WebGL on desktop (non-touch), lock cursor on user canvas click when lobby is closed
+            bool hasTouch = Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed;
+            if (!_cursorLocked && !hasTouch && mouse != null && mouse.leftButton.wasPressedThisFrame)
             {
                 SetCursorLocked(true);
             }

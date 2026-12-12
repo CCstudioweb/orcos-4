@@ -345,6 +345,7 @@ namespace Orcos4.Multiplayer
             ResolveRefs();
             if (coopManager == null) return;
 
+            GUI.depth = -100;
             EnsureStyles();
 
             if (coopManager.IsLobbyOpen)
@@ -369,12 +370,12 @@ namespace Orcos4.Multiplayer
         private void DrawInGameCoopPill()
         {
             // Positioned Top-Center-Right so it stays clear of PlaytestHUD's Top-Center Rift Orb & Top-Right Wave Counter
-            float pillW = 248f;
+            float pillW = Mathf.Min(264f, Screen.width * 0.28f);
             float pillH = 30f;
-            float x = Mathf.Clamp(Screen.width * 0.64f - pillW * 0.5f, Screen.width * 0.5f + 92f, Screen.width - pillW - 220f);
-            if (x < Screen.width * 0.5f + 78f)
+            float x = Mathf.Clamp(Screen.width * 0.64f - pillW * 0.5f, Screen.width * 0.5f + 86f, Screen.width - pillW - 196f);
+            if (x < Screen.width * 0.5f + 74f)
             {
-                x = Screen.width * 0.5f + 78f;
+                x = Screen.width * 0.5f + 74f;
             }
             Rect rect = new Rect(x, 14f, pillW, pillH);
 
@@ -382,8 +383,12 @@ namespace Orcos4.Multiplayer
             DrawSolidRect(new Rect(rect.x, rect.y, rect.width, 2f), _colTurquoise);
 
             string roleTag = coopManager.IsHost ? " ★" : "";
-            string text = $"SALA: {coopManager.RoomCode}{roleTag} · {coopManager.ConnectedPlayerCount}/4 · [L] Sala";
+            string text = $"SALA: {coopManager.RoomCode}{roleTag} · {coopManager.ConnectedPlayerCount}/4 · [L]";
             GUI.Label(rect, text, _pillStyle);
+            if (GUI.Button(rect, GUIContent.none, GUIStyle.none))
+            {
+                SetLobbyOpen(true);
+            }
         }
 
         private void DrawLobbyModal()
@@ -402,13 +407,16 @@ namespace Orcos4.Multiplayer
             float innerW = modal.width - pad * 2f;
             float curY = modal.y + 14f;
 
-            // Header Title + Server Status Badge
-            Rect titleRect = new Rect(modal.x + pad, curY, innerW - 268f, 30f);
-            GUI.Label(titleRect, "ORCS MUST DIE! IN SALOU · CO-OP (4 JUG.)", _titleStyle);
+            // Header Title + Server Status Badge (responsive so nothing ever overflows!)
+            bool compact = modalW < 760f;
+            float badgeW = compact ? 196f : 262f;
+            Rect titleRect = new Rect(modal.x + pad, curY, Mathf.Max(160f, innerW - badgeW - 10f), 30f);
+            _titleStyle.fontSize = compact ? 14 : 18;
+            GUI.Label(titleRect, compact ? "ORCOS 4 · SALOU CO-OP" : "ORCS MUST DIE! IN SALOU · CO-OP (4 JUG.)", _titleStyle);
 
-            Rect badgeRect = new Rect(modal.xMax - pad - 258f, curY + 3f, 258f, 24f);
+            Rect badgeRect = new Rect(modal.xMax - pad - badgeW, curY + 3f, badgeW, 24f);
             DrawBorderedBox(badgeRect, _colPanelBg, _colEmerald, 1f);
-            GUI.Label(badgeRect, "● Servidor CC Studio (www.ccstudioweb.es)", _statusBadgeStyle);
+            GUI.Label(badgeRect, compact ? "● CC Studio LIVE" : "● Servidor CC Studio (ccstudioweb.es)", _statusBadgeStyle);
 
             curY += 38f;
             DrawSolidRect(new Rect(modal.x + pad, curY, innerW, 1f), new Color(0f, 0.71f, 0.85f, 0.35f));
@@ -418,20 +426,23 @@ namespace Orcos4.Multiplayer
             Rect identityBox = new Rect(modal.x + pad, curY, innerW, 74f);
             DrawBorderedBox(identityBox, _colPanelBg, new Color(0f, 0.71f, 0.85f, 0.45f), 1f);
 
-            GUI.Label(new Rect(identityBox.x + 12f, identityBox.y + 6f, 110f, 20f), "TU NOMBRE", _sectionHeaderStyle);
+            float nameFieldW = compact ? Mathf.Clamp(innerW * 0.25f, 120f, 180f) : 206f;
+            GUI.Label(new Rect(identityBox.x + 12f, identityBox.y + 6f, nameFieldW, 20f), "TU NOMBRE", _sectionHeaderStyle);
             GUI.SetNextControlName("CoopPlayerName");
-            _playerNameInput = GUI.TextField(new Rect(identityBox.x + 12f, identityBox.y + 28f, 210f, 34f), _playerNameInput, 18, _inputStyle);
+            _playerNameInput = GUI.TextField(new Rect(identityBox.x + 12f, identityBox.y + 28f, nameFieldW, 34f), _playerNameInput, 18, _inputStyle);
             if (coopManager != null)
             {
                 coopManager.LocalPlayerName = _playerNameInput;
             }
 
-            float heroAreaX = identityBox.x + 238f;
-            float heroAreaW = identityBox.width - 250f;
+            float heroAreaX = identityBox.x + 24f + nameFieldW;
+            float heroAreaW = Mathf.Max(180f, identityBox.width - (heroAreaX - identityBox.x) - 12f);
             GUI.Label(new Rect(heroAreaX, identityBox.y + 6f, heroAreaW, 20f), "ELIGE TU HÉROE", _sectionHeaderStyle);
 
-            float btnGap = 6f;
+            float btnGap = compact ? 4f : 6f;
             float heroBtnW = (heroAreaW - btnGap * (_heroLabels.Length - 1)) / _heroLabels.Length;
+            _buttonTextStyle.fontSize = compact ? 11 : 13;
+            _buttonGoldTextStyle.fontSize = compact ? 11 : 13;
             for (int i = 0; i < _heroLabels.Length; i++)
             {
                 Rect hRect = new Rect(heroAreaX + i * (heroBtnW + btnGap), identityBox.y + 28f, heroBtnW, 34f);
