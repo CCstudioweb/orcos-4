@@ -19,7 +19,7 @@ public static class SalouAccess
         return obj.transform;
     }
 
-    static void Park(Transform t,Vector3 center,Vector3 forward,float ground)
+    internal static void Park(Transform t,Vector3 center,Vector3 forward,float ground)
     {
         t.rotation=Quaternion.LookRotation(forward);
         var rs=t.GetComponentsInChildren<Renderer>();
@@ -241,6 +241,3 @@ public static class SalouAccess
         Physics.SyncTransforms();
     }
 }
-
-
-

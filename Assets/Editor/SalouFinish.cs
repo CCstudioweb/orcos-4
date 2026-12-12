@@ -110,18 +110,23 @@ public static class SalouFinish
         return g.Save("Phoenix");
     }
 
-    static Mesh Hedge()
+    internal static Mesh Hedge()
     {
         var g=new Geometry();
         var rng=new System.Random(731);
         float R() => (float)rng.NextDouble();
         for(int i=0;i<1700;i++)
         {
-            var p=new Vector3(i%2==0?.33f:-.33f,R()*1.55f-.775f,R()*2-1);
-            if(i%6==0) p=new Vector3((R()-.5f)*.65f,.82f,p.z);
-            var a=Radial(R()*PI*2)*(.05f+R()*.05f);
-            var b=new Vector3(R()-.5f,1,R()-.5f)*(.06f+R()*.06f);
-            g.Quad(rng.Next(3),p-a,p+b,p+a,p-b);
+            float z=R()*2-1;
+            float crest=.5f+.045f*Sin(z*PI*3)+.023f*Cos(z*PI*7);
+            float y=Lerp(-.41f,crest,R());
+            float width=.295f+.03f*Sin(z*7+y*4)+.04f*R();
+            var p=new Vector3(i%2==0?width:-width,y,z);
+            if(i%4==0)p=new Vector3((R()-.5f)*.61f,crest,z);
+            var a=Radial(R()*PI*2)*(.025f+R()*.037f);
+            var b=new Vector3(R()-.5f,.64f,R()-.5f)*(.065f+R()*.068f);
+            int tone=Clamp(FloorToInt((p.y+.42f)*1.3f+R()*1.85f),0,2);
+            g.Quad(tone,p-a,p+b,p+a,p-b);
         }
         return g.Save("Myrtle");
     }
@@ -265,7 +270,7 @@ public static class SalouFinish
         if(old) Object.DestroyImmediate(old);
         var root=new GameObject(group).transform;
         SalouAccess.Apply(root);
-        SalouParkingDetail.Apply(root);
+
         SalouTerrace.Apply(root);
         SalouShoreFinish.Apply(root);
         SalouIllusion.Apply(root);
@@ -325,6 +330,8 @@ public static class SalouFinish
             tree.localScale=Vector3.one*(.86f+.05f*(i%4));
             tree.rotation=Quaternion.Euler(0,137*i,0);
         }
+        SalouMoll.Apply(root);
+        SalouParkingDetail.Apply(root);
         Club(root);
         Atmosphere(root);
         SalouFleetFinish.Apply();
@@ -356,5 +363,3 @@ public static class SalouFinish
         AssetDatabase.SaveAssets();
     }
 }
-
-

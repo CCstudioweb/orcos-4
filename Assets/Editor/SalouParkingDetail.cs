@@ -203,7 +203,7 @@ public static class SalouParkingDetail
             var path=Dir+(t.position.z>0?"ParkingJaume":"ParkingClub")+".mat";
             var m=AssetDatabase.LoadAssetAtPath<Material>(path);
             if(!m){m=new Material(renderer.sharedMaterial);AssetDatabase.CreateAsset(m,path);}
-            else m.CopyPropertiesFromMaterial(renderer.sharedMaterial);
+            else if(m!=renderer.sharedMaterial)m.CopyPropertiesFromMaterial(renderer.sharedMaterial);
             Vector2 tile=new Vector2(t.localScale.x,t.localScale.z)/5.5f;
             foreach(string prop in new[]{"_BaseMap","_MainTex","_BumpMap","_OcclusionMap"})
                 if(m.HasProperty(prop))m.SetTextureScale(prop,tile);
@@ -241,4 +241,3 @@ public static class SalouParkingDetail
         batches[2].Finish(root,"AutosQuay",mats);
     }
 }
-
