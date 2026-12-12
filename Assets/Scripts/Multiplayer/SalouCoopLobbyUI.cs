@@ -60,7 +60,7 @@ namespace Orcos4.Multiplayer
         private float _screenAt;
         private SalouMapIntroCinematic _intro;
         private SalouTutorialDirector _tutorial;
-        public const string BuildLabel = "v15";
+        public const string BuildLabel = "v16";
 
         // UI state
         private string _playerNameInput = "Javier";
@@ -939,14 +939,18 @@ namespace Orcos4.Multiplayer
 
         private bool _showRanking;
         private int _rankingTab = -1;
+#if !UNITY_WEBGL || UNITY_EDITOR
         private string _rankingNameEdit;
+#endif
         private SalouLeaderboard _leaderboard;
 
         private void OpenRanking()
         {
             if (!_leaderboard) _leaderboard = FindAnyObjectByType<SalouLeaderboard>();
             _showRanking = true;
+#if !UNITY_WEBGL || UNITY_EDITOR
             _rankingNameEdit = null;
+#endif
             _clearFocus = true;
             if (_leaderboard) _leaderboard.Fetch(_rankingTab, true);
         }
