@@ -1,3 +1,4 @@
+using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -59,6 +60,7 @@ namespace Orcos4.Characters
         private int _triggerJumpHash;
         private int _triggerDashHash;
         private int _triggerMeleeHash;
+        private int _triggerAttackHash;
         private int _triggerThrustHash;
         private int _triggerRangedHash;
         private int _isChannelingHash;
@@ -68,10 +70,12 @@ namespace Orcos4.Characters
         private bool _hasJumpTrigger;
         private bool _hasDashTrigger;
         private bool _hasMeleeTrigger;
+        private bool _hasAttackTrigger;
         private bool _hasThrustTrigger;
         private bool _hasRangedTrigger;
         private bool _hasChannelingParam;
         private float _smoothedAnimSpeed;
+        private int _overrideNextThrustAsMeleeFrame = -1;
 
         public bool IsGrounded => _cc != null && _cc.isGrounded;
         public bool IsDashing => _dashTimer > 0f;
@@ -95,6 +99,7 @@ namespace Orcos4.Characters
             _triggerJumpHash = Animator.StringToHash("TriggerJump");
             _triggerDashHash = Animator.StringToHash("TriggerDash");
             _triggerMeleeHash = Animator.StringToHash("TriggerMelee");
+            _triggerAttackHash = Animator.StringToHash("TriggerAttack");
             _triggerThrustHash = Animator.StringToHash("TriggerThrust");
             _triggerRangedHash = Animator.StringToHash("TriggerRanged");
             _isChannelingHash = Animator.StringToHash("IsChanneling");
@@ -105,6 +110,7 @@ namespace Orcos4.Characters
             _hasJumpTrigger = false;
             _hasDashTrigger = false;
             _hasMeleeTrigger = false;
+            _hasAttackTrigger = false;
             _hasThrustTrigger = false;
             _hasRangedTrigger = false;
             _hasChannelingParam = false;
@@ -121,6 +127,7 @@ namespace Orcos4.Characters
                 else if (p.nameHash == _triggerJumpHash && p.type == AnimatorControllerParameterType.Trigger) _hasJumpTrigger = true;
                 else if (p.nameHash == _triggerDashHash && p.type == AnimatorControllerParameterType.Trigger) _hasDashTrigger = true;
                 else if (p.nameHash == _triggerMeleeHash && p.type == AnimatorControllerParameterType.Trigger) _hasMeleeTrigger = true;
+                else if (p.nameHash == _triggerAttackHash && p.type == AnimatorControllerParameterType.Trigger) _hasAttackTrigger = true;
                 else if (p.nameHash == _triggerThrustHash && p.type == AnimatorControllerParameterType.Trigger) _hasThrustTrigger = true;
                 else if (p.nameHash == _triggerRangedHash && p.type == AnimatorControllerParameterType.Trigger) _hasRangedTrigger = true;
                 else if (p.nameHash == _isChannelingHash && p.type == AnimatorControllerParameterType.Bool) _hasChannelingParam = true;
@@ -135,18 +142,56 @@ namespace Orcos4.Characters
             _aimOverrideTimer = Mathf.Max(_aimOverrideTimer, duration);
         }
 
-        public void TriggerMeleeAnim()
+        /// <summary>
+        /// Signals that the immediately-following TriggerThrustAnim() call on this same frame should play a wide
+        /// melee swing instead of a thrust (used by alternating Swing/Thrust combo weapons like GiantCigaretteWeapon).
+        /// </summary>
+        public void RequestMeleeSwingForCurrentFrame()
         {
-            if (_animator != null && _hasMeleeTrigger)
+            _overrideNextThrustAsMeleeFrame = Time.frameCount;
+        }
+
+        public void TriggerAttackAnim()
+        {
+            if (_animator == null) return;
+            if (_hasThrustTrigger) _animator.ResetTrigger(_triggerThrustHash);
+            if (_hasAttackTrigger)
+            {
+                _animator.SetTrigger(_triggerAttackHash);
+            }
+            else if (_hasMeleeTrigger)
             {
                 _animator.SetTrigger(_triggerMeleeHash);
             }
         }
 
+        public void TriggerMeleeAnim()
+        {
+            if (_animator == null) return;
+            if (_hasThrustTrigger) _animator.ResetTrigger(_triggerThrustHash);
+            if (_hasMeleeTrigger)
+            {
+                _animator.SetTrigger(_triggerMeleeHash);
+            }
+            else if (_hasAttackTrigger)
+            {
+                _animator.SetTrigger(_triggerAttackHash);
+            }
+        }
+
         public void TriggerThrustAnim()
         {
+            if (_overrideNextThrustAsMeleeFrame == Time.frameCount)
+            {
+                _overrideNextThrustAsMeleeFrame = -1;
+                TriggerMeleeAnim();
+                return;
+            }
+
             if (_animator != null && _hasThrustTrigger)
             {
+                if (_hasMeleeTrigger) _animator.ResetTrigger(_triggerMeleeHash);
+                if (_hasAttackTrigger) _animator.ResetTrigger(_triggerAttackHash);
                 _animator.SetTrigger(_triggerThrustHash);
             }
             else
@@ -178,12 +223,15 @@ namespace Orcos4.Characters
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
+            var coop = FindAnyObjectByType<SalouCoopManager>();
+            bool lobbyOpen = coop != null && coop.IsLobbyOpen;
+
             var kb = Keyboard.current;
-            Vector2 moveInput = ReadMoveInput(kb);
-            bool sprintHeld = kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed);
-            bool jumpPressed = kb != null && kb.spaceKey.wasPressedThisFrame;
-            bool jumpHeld = kb != null && kb.spaceKey.isPressed;
-            bool dashPressed = kb != null && (kb.leftCtrlKey.wasPressedThisFrame || kb.rightCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame);
+            Vector2 moveInput = lobbyOpen ? Vector2.zero : ReadMoveInput(kb);
+            bool sprintHeld = !lobbyOpen && kb != null && (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed);
+            bool jumpPressed = !lobbyOpen && kb != null && kb.spaceKey.wasPressedThisFrame;
+            bool jumpHeld = !lobbyOpen && kb != null && kb.spaceKey.isPressed;
+            bool dashPressed = !lobbyOpen && kb != null && (kb.leftCtrlKey.wasPressedThisFrame || kb.rightCtrlKey.wasPressedThisFrame || kb.cKey.wasPressedThisFrame);
 
             Camera main = Camera.main;
             Transform cam = main != null ? main.transform : null;

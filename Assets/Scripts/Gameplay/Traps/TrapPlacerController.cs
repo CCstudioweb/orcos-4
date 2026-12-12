@@ -1,3 +1,4 @@
+using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -40,6 +41,7 @@ namespace Orcos4.Gameplay
 
         private TrapBase _aimedSellTrap;
         private PlaytestHUD _hud;
+        private SalouCoopManager _coop;
 
         public bool IsInPlacementMode => _inPlacementMode;
         public int SelectedSlot => _selectedSlot;
@@ -95,12 +97,54 @@ namespace Orcos4.Gameplay
             if (orbitCamera == null && Camera.main != null) orbitCamera = Camera.main.GetComponent<ThirdPersonOrbitCamera>();
             if (squadSwitcher == null) squadSwitcher = FindAnyObjectByType<HeroSquadSwitcher>();
             _hud = FindAnyObjectByType<PlaytestHUD>();
+            _coop = FindAnyObjectByType<SalouCoopManager>();
+            if (_coop != null)
+            {
+                _coop.OnRemoteTrapPlaceReceived += HandleRemoteTrapPlaced;
+            }
         }
 
         private void OnDestroy()
         {
+            if (_coop != null)
+            {
+                _coop.OnRemoteTrapPlaceReceived -= HandleRemoteTrapPlaced;
+            }
             if (_ghostRoot != null) Destroy(_ghostRoot);
             if (_ghostMat != null) Destroy(_ghostMat);
+        }
+
+        private void HandleRemoteTrapPlaced(CoopTrapEventPayload evt)
+        {
+            Vector3 pos = new Vector3(evt.x, evt.y, evt.z);
+            SpawnNetworkedTrap(evt.slot, pos, evt.yaw, true);
+        }
+
+        public GameObject SpawnNetworkedTrap(int slot, Vector3 pos, float yaw, bool spendGoldOnHost = false)
+        {
+            GameObject prefab = GetTrapPrefab(slot);
+            if (prefab == null) return null;
+            if (OverlapsExistingTrap(pos, 1.15f)) return null;
+
+            if (spendGoldOnHost && waveManager != null && (_coop == null || _coop.IsHost))
+            {
+                int cost = GetTrapCost(slot);
+                if (!waveManager.TrySpendGold(cost)) return null;
+            }
+
+            GameObject placed = Instantiate(prefab, pos, Quaternion.Euler(0f, yaw, 0f));
+            placed.name = $"PlayerTrap_{GetTrapName(slot)}";
+            var trap = placed.GetComponent<TrapBase>();
+            if (trap != null)
+            {
+                trap.isSampleTrap = false;
+                trap.OnPlaced();
+            }
+            if (waveManager != null)
+            {
+                waveManager.RegisterPlayerPlacedTrap(placed);
+            }
+            return placed;
         }
 
         public void ExitPlacementMode()
@@ -125,6 +169,17 @@ namespace Orcos4.Gameplay
 
         private void Update()
         {
+            if (_coop == null)
+            {
+                _coop = FindAnyObjectByType<SalouCoopManager>();
+                if (_coop != null) _coop.OnRemoteTrapPlaceReceived += HandleRemoteTrapPlaced;
+            }
+            if (_coop != null && _coop.IsLobbyOpen)
+            {
+                if (_ghostRoot != null && _ghostRoot.activeSelf) _ghostRoot.SetActive(false);
+                return;
+            }
+
             var kb = Keyboard.current;
             var mouse = Mouse.current;
             if (kb == null) return;
@@ -293,6 +348,10 @@ namespace Orcos4.Gameplay
             if (waveManager != null)
             {
                 waveManager.RegisterPlayerPlacedTrap(placed);
+            }
+            if (_coop != null && _coop.IsInRoom)
+            {
+                _coop.QueueTrapPlacedEvent(_selectedSlot, _snappedPos, _rotationYaw);
             }
         }
 

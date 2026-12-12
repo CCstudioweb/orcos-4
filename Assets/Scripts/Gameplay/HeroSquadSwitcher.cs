@@ -1,5 +1,6 @@
 using System;
 using Orcos4.Characters;
+using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -77,6 +78,9 @@ namespace Orcos4.Gameplay
 
         private void Update()
         {
+            var coop = FindAnyObjectByType<SalouCoopManager>();
+            if (coop != null && coop.IsLobbyOpen) return;
+
             var kb = Keyboard.current;
             if (kb == null) return;
 
@@ -88,6 +92,11 @@ namespace Orcos4.Gameplay
 
             if (kb.rKey.wasPressedThisFrame)
             {
+                if (coop != null && coop.IsRemoteClient)
+                {
+                    coop.QueueRestartMatchEvent();
+                    return;
+                }
                 var waveMgr = FindAnyObjectByType<SalouWaveManager>();
                 if (waveMgr != null)
                 {

@@ -1,4 +1,5 @@
 using Orcos4.Characters;
+using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -46,12 +47,14 @@ namespace Orcos4.Gameplay
         private readonly RaycastHit[] _hits = new RaycastHit[32];
         private Camera _camera;
         private HeroLocomotionController _locomotion;
+        private SalouCoopManager _coop;
 
         public bool IsCursorLocked => _cursorLocked;
 
         private void Start()
         {
             _camera = GetComponent<Camera>();
+            _coop = FindAnyObjectByType<SalouCoopManager>();
             _currentDistance = distance;
             TryAutoFindTarget();
 
@@ -68,7 +71,12 @@ namespace Orcos4.Gameplay
                 _pitch = Mathf.Clamp(e.x > 180f ? e.x - 360f : e.x, minPitch, maxPitch);
             }
 
-            SetCursorLocked(lockCursorOnStart);
+            bool startLocked = lockCursorOnStart && (_coop == null || !_coop.IsLobbyOpen);
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // Browsers require a user click gesture before Pointer Lock succeeds.
+            startLocked = false;
+#endif
+            SetCursorLocked(startLocked);
         }
 
         public void SetTarget(Transform newTarget, bool snapYawToTarget = false)
@@ -133,8 +141,33 @@ namespace Orcos4.Gameplay
 
         private void Update()
         {
+            if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
+            if (_coop != null && _coop.IsLobbyOpen)
+            {
+                if (_cursorLocked || Cursor.lockState == CursorLockMode.Locked)
+                {
+                    SetCursorLocked(false);
+                }
+                return;
+            }
+
+            // Sync with browser Pointer Lock state if Esc unlocked it outside Unity
+            if (_cursorLocked && Cursor.lockState != CursorLockMode.Locked)
+            {
+                _cursorLocked = false;
+                Cursor.visible = true;
+            }
+
             var kb = Keyboard.current;
             var mouse = Mouse.current;
+
+#if UNITY_WEBGL && !UNITY_EDITOR
+            // In WebGL, lock cursor on user canvas click when lobby is closed
+            if (!_cursorLocked && mouse != null && mouse.leftButton.wasPressedThisFrame)
+            {
+                SetCursorLocked(true);
+            }
+#endif
 
             if (kb != null && kb.tabKey.wasPressedThisFrame)
             {

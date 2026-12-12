@@ -1,4 +1,5 @@
 using System;
+using Orcos4.Multiplayer;
 using UnityEngine;
 
 namespace Orcos4.Gameplay
@@ -27,6 +28,16 @@ namespace Orcos4.Gameplay
         [Header("Barricade Interaction")]
         public float barricadeAttackDamage = 28f;
         public float barricadeAttackCooldown = 1.15f;
+
+        [Header("Co-Op Sync (Managed Automatically)")]
+        public int netId;
+        public int enemyTypeIndex;
+        public bool isRemoteControlled;
+
+        private Vector3 _remoteTargetPos;
+        private float _remoteTargetYaw;
+        private bool _hasRemotePose;
+        private SalouCoopManager _coop;
 
         private const float MinSolidGroundY = 1.0f;
         private const float SeaFallGravity = 18.0f;
@@ -63,7 +74,9 @@ namespace Orcos4.Gameplay
         private float _burnTimer;
         private float _burnDps;
         private float _burnTickAccum;
-        private float _burnVfxAccum;
+        private float _burnFlinchTimer;
+        private float _burnPulsePhase;
+        private BurningFireVfxRig _burnVfxRig;
         private float _verticalFallVelocity;
         private float _barricadeAttackTimer;
         private float _deathCleanupTimer;
@@ -184,14 +197,73 @@ namespace Orcos4.Gameplay
         public void ApplyBurn(float damagePerSecond, float duration)
         {
             if (_isDead || damagePerSecond <= 0f || duration <= 0f) return;
+
+            bool freshIgnition = _burnTimer <= 0f;
             _burnTimer = Mathf.Max(_burnTimer, duration);
             _burnDps = Mathf.Max(_burnDps, damagePerSecond);
+
+            EnsureBurnVfxRig();
+            if (isRemoteControlled)
+            {
+                if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
+                if (_coop != null && _coop.IsInRoom)
+                {
+                    _coop.QueueEnemyHitEvent(netId, 0f, Vector3.zero, 1f, 0f, damagePerSecond, duration);
+                }
+            }
+
+            if (_burnVfxRig != null)
+            {
+                _burnVfxRig.SetBurning(true);
+            }
+
+            if (freshIgnition)
+            {
+                _burnFlinchTimer = UnityEngine.Random.Range(0.75f, 1.15f);
+                if (!_isRagdolled && _animator != null && _hasHitTrigger)
+                {
+                    _animator.SetTrigger(_triggerHitHash);
+                    _staggerTimer = Mathf.Max(_staggerTimer, 0.14f);
+                }
+            }
+
             UpdateVisualTint();
+        }
+
+        private void EnsureBurnVfxRig()
+        {
+            if (_burnVfxRig != null) return;
+
+            float height = _col != null ? Mathf.Clamp(_col.height, 0.9f, 3.0f) : 1.75f;
+            float torsoY = height * 0.54f;
+            float rigScale = Mathf.Clamp(height / 1.75f, 0.72f, 1.45f);
+            _burnVfxRig = GameplayVfx.CreateBurningCharacterRig(transform, new Vector3(0f, torsoY, 0f), rigScale);
         }
 
         public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f)
         {
             if (_isDead) return;
+
+            if (isRemoteControlled)
+            {
+                // Forward authoritative damage to Host while providing snappy local hit feedback!
+                if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
+                if (_coop != null && _coop.IsInRoom)
+                {
+                    _coop.QueueEnemyHitEvent(netId, damage, knockbackImpulse, slowMultiplier, slowDuration, 0f, 0f);
+                }
+                _hitFlashTimer = 0.14f;
+                if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                if (_hud != null)
+                {
+                    _hud.NotifyHitMarker(_health - damage <= 0f);
+                    _hud.SpawnDamagePopup(transform.position + Vector3.up * HealthBarHeight, damage, _health - damage <= 0f, false, this);
+                }
+                GameplayVfx.SpawnImpactBurst(transform.position + Vector3.up * 1.15f, new Color(1.0f, 0.85f, 0.25f), new Color(1.0f, 0.36f, 0.12f), 6, 4.8f);
+                if (_animator != null && _hasHitTrigger) _animator.SetTrigger(_triggerHitHash);
+                UpdateVisualTint();
+                return;
+            }
 
             _health = Mathf.Max(0f, _health - damage);
             _hitFlashTimer = 0.15f;
@@ -251,6 +323,7 @@ namespace Orcos4.Gameplay
             if (_isDead) return;
             _isDead = true;
             _burnTimer = 0f;
+            if (_burnVfxRig != null) _burnVfxRig.SetBurning(false);
             _deathCleanupTimer = 1.9f;
 
             if (_animator != null && _hasDeathTrigger)
@@ -307,10 +380,79 @@ namespace Orcos4.Gameplay
             _rb.angularDamping = 0.4f;
         }
 
+        public void ApplyRemoteSnapshot(Vector3 pos, float yaw, float hp, float maxHpVal, bool burning, bool slowed, bool dead)
+        {
+            isRemoteControlled = true;
+            maxHealth = Mathf.Max(1f, maxHpVal);
+            _health = Mathf.Clamp(hp, 0f, maxHealth);
+            _remoteTargetPos = pos;
+            _remoteTargetYaw = yaw;
+            if (!_hasRemotePose)
+            {
+                transform.position = pos;
+                transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+                _hasRemotePose = true;
+            }
+
+            if (burning)
+            {
+                EnsureBurnVfxRig();
+                _burnTimer = Mathf.Max(_burnTimer, 0.6f);
+                if (_burnVfxRig != null) _burnVfxRig.SetBurning(true);
+            }
+            else if (_burnVfxRig != null)
+            {
+                _burnTimer = 0f;
+                _burnVfxRig.SetBurning(false);
+            }
+
+            if (slowed) _slowTimer = Mathf.Max(_slowTimer, 0.5f);
+            else _slowTimer = 0f;
+
+            if (dead && !_isDead)
+            {
+                Die(Vector3.up * 1.5f);
+            }
+            UpdateVisualTint();
+        }
+
         private void Update()
         {
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
+
+            if (isRemoteControlled)
+            {
+                if (_hitFlashTimer > 0f)
+                {
+                    _hitFlashTimer = Mathf.Max(0f, _hitFlashTimer - dt);
+                    if (_hitFlashTimer <= 0f) UpdateVisualTint();
+                }
+                if (_isDead)
+                {
+                    _deathCleanupTimer -= dt;
+                    if (_deathCleanupTimer <= 0f) Destroy(gameObject);
+                    return;
+                }
+                if (_hasRemotePose)
+                {
+                    Vector3 prev = transform.position;
+                    float distSq = (_remoteTargetPos - prev).sqrMagnitude;
+                    if (distSq > 64f)
+                    {
+                        transform.position = _remoteTargetPos;
+                    }
+                    else
+                    {
+                        transform.position = Vector3.Lerp(prev, _remoteTargetPos, 1f - Mathf.Exp(-12f * dt));
+                    }
+                    Quaternion targetRot = Quaternion.Euler(0f, _remoteTargetYaw, 0f);
+                    transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-12f * dt));
+                    float planarSpd = Vector3.Distance(new Vector3(prev.x, 0f, prev.z), new Vector3(transform.position.x, 0f, transform.position.z)) / Mathf.Max(0.001f, dt);
+                    SetAnimSpeed(Mathf.Clamp(planarSpd / Mathf.Max(0.5f, moveSpeed), 0f, 1.35f), dt);
+                }
+                return;
+            }
 
             _staggerTimer = Mathf.Max(0f, _staggerTimer - dt);
             if (_hitFlashTimer > 0f)
@@ -387,17 +529,27 @@ namespace Orcos4.Gameplay
             float step = Mathf.Min(dt, _burnTimer);
             _burnTimer = Mathf.Max(0f, _burnTimer - dt);
             _burnTickAccum += step;
-            _burnVfxAccum += dt;
+            _burnPulsePhase += dt * 11.5f;
 
-            if (_burnVfxAccum >= 0.42f)
+            // Live flickering warm orange emissive pulse while engulfed in flames
+            if (_hitFlashTimer <= 0f)
             {
-                _burnVfxAccum = 0f;
-                GameplayVfx.SpawnImpactBurst(
-                    transform.position + Vector3.up * 1.15f,
-                    new Color(1.0f, 0.40f, 0.06f),
-                    new Color(1.0f, 0.84f, 0.24f),
-                    2,
-                    2.6f);
+                UpdateVisualTint();
+            }
+
+            // Frantic periodic burning panic flinch / stagger reaction while alive & standing
+            if (!_isRagdolled && _burnTimer > 0f)
+            {
+                _burnFlinchTimer -= dt;
+                if (_burnFlinchTimer <= 0f)
+                {
+                    _burnFlinchTimer = UnityEngine.Random.Range(1.05f, 1.50f);
+                    _staggerTimer = Mathf.Max(_staggerTimer, 0.14f);
+                    if (_animator != null && _hasHitTrigger)
+                    {
+                        _animator.SetTrigger(_triggerHitHash);
+                    }
+                }
             }
 
             if (_burnTickAccum >= 0.45f || _burnTimer <= 0f)
@@ -424,6 +576,7 @@ namespace Orcos4.Gameplay
             {
                 _burnDps = 0f;
                 _burnTickAccum = 0f;
+                if (_burnVfxRig != null) _burnVfxRig.SetBurning(false);
                 UpdateVisualTint();
             }
         }
@@ -703,6 +856,7 @@ namespace Orcos4.Gameplay
             bool wasAlreadyDead = _isDead;
             _isDead = true;
             _burnTimer = 0f;
+            if (_burnVfxRig != null) _burnVfxRig.ExtinguishImmediate();
             _health = 0f;
 
             Vector3 splashPos = new Vector3(transform.position.x, waterSurfaceY + 0.05f, transform.position.z);
@@ -729,6 +883,7 @@ namespace Orcos4.Gameplay
             if (_isDead || _reportedCompletion) return;
             _isDead = true;
             _burnTimer = 0f;
+            if (_burnVfxRig != null) _burnVfxRig.ExtinguishImmediate();
             _reportedCompletion = true;
 
             GameplayVfx.SpawnAoERing(transform.position, 2.8f, new Color(0.95f, 0.20f, 0.35f), new Color(0.65f, 0.22f, 1.0f), 0.45f);
@@ -752,14 +907,19 @@ namespace Orcos4.Gameplay
             if (_renderers == null || _mpb == null) return;
 
             bool hasTint = _hitFlashTimer > 0f || _burnTimer > 0f || _slowTimer > 0f;
+            bool isBurningGlow = _hitFlashTimer <= 0f && _burnTimer > 0f;
             Color tint;
+            Color emission = Color.black;
+
             if (_hitFlashTimer > 0f)
             {
                 tint = new Color(1.0f, 0.35f, 0.28f, 1f);
             }
-            else if (_burnTimer > 0f)
+            else if (isBurningGlow)
             {
-                tint = new Color(1.0f, 0.56f, 0.22f, 1f);
+                float pulse = 0.5f + 0.5f * Mathf.Sin(_burnPulsePhase);
+                tint = Color.Lerp(new Color(1.0f, 0.44f, 0.14f, 1f), new Color(1.0f, 0.74f, 0.26f, 1f), pulse);
+                emission = new Color(1.0f, 0.42f, 0.06f, 1f) * Mathf.Lerp(0.65f, 1.85f, pulse);
             }
             else
             {
@@ -769,7 +929,7 @@ namespace Orcos4.Gameplay
             for (int i = 0; i < _renderers.Length; i++)
             {
                 var r = _renderers[i];
-                if (r == null) continue;
+                if (r == null || r is ParticleSystemRenderer) continue;
                 if (!hasTint)
                 {
                     r.SetPropertyBlock(null);
@@ -779,6 +939,14 @@ namespace Orcos4.Gameplay
                     r.GetPropertyBlock(_mpb);
                     _mpb.SetColor("_BaseColor", tint);
                     _mpb.SetColor("_Color", tint);
+                    if (isBurningGlow)
+                    {
+                        _mpb.SetColor("_EmissionColor", emission);
+                    }
+                    else
+                    {
+                        _mpb.SetColor("_EmissionColor", Color.black);
+                    }
                     r.SetPropertyBlock(_mpb);
                 }
             }

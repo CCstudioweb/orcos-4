@@ -1,4 +1,5 @@
 using Orcos4.Characters;
+using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -30,6 +31,8 @@ namespace Orcos4.Gameplay
         private HeroLocomotionController _locomotion;
         private ThirdPersonOrbitCamera _orbitCam;
         private TrapPlacerController _trapPlacer;
+        private SalouCoopManager _coop;
+        private float _remoteChannelFxTimer;
 
         private int _activeWeaponIndex;
         private WeaponBase _activeWeapon;
@@ -188,10 +191,21 @@ namespace Orcos4.Gameplay
         private void Update()
         {
             if (_locomotion != null && !_locomotion.isLocallyControlled) return;
+            if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
+            if (_coop != null && _coop.IsLobbyOpen)
+            {
+                if (_activeWeapon != null && _activeWeapon.IsSecondaryChanneling)
+                {
+                    _activeWeapon.StopSecondaryChannel();
+                }
+                if (_locomotion != null) _locomotion.SetChannelingAnim(false);
+                return;
+            }
 
             float dt = Time.deltaTime;
             if (_swapTimer > 0f) _swapTimer = Mathf.Max(0f, _swapTimer - dt);
             if (_channelFacingAnimTimer > 0f) _channelFacingAnimTimer = Mathf.Max(0f, _channelFacingAnimTimer - dt);
+            if (_remoteChannelFxTimer > 0f) _remoteChannelFxTimer = Mathf.Max(0f, _remoteChannelFxTimer - dt);
 
             // Smooth Mana regeneration after brief pause when not channeling
             if (_manaRegenPauseTimer > 0f)
@@ -259,6 +273,11 @@ namespace Orcos4.Gameplay
                     {
                         FaceAimOnly(aimPoint);
                         if (_locomotion != null) _locomotion.SetChannelingAnim(true);
+                        if (_coop != null && _coop.IsInRoom && _remoteChannelFxTimer <= 0f)
+                        {
+                            _remoteChannelFxTimer = 0.22f;
+                            _coop.QueueAttackFxEvent(_activeWeaponIndex, true, aimPoint);
+                        }
                     }
                     else if (_locomotion != null)
                     {
@@ -280,6 +299,7 @@ namespace Orcos4.Gameplay
                 if (_activeWeapon.TrySecondaryAttack(transform, aimPoint, _orbitCam))
                 {
                     FaceAimAndTriggerAnim(aimPoint);
+                    if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, true, aimPoint);
                 }
             }
 
@@ -290,6 +310,7 @@ namespace Orcos4.Gameplay
                 if (_activeWeapon.TryPrimaryAttack(transform, aimPoint, _orbitCam))
                 {
                     FaceAimAndTriggerAnim(aimPoint);
+                    if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, false, aimPoint);
                 }
             }
         }

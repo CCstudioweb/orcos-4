@@ -1,29 +1,41 @@
 using System.Collections.Generic;
+using Orcos4.Characters;
 using UnityEngine;
+using UnityEngine.Rendering;
 
 namespace Orcos4.Gameplay
 {
     /// <summary>
     /// Mihail Yavorov's iconic Signature Weapon: EL CIGARRILLO GIGANTE ("WINSTON SELECTION").
-    /// - Continuous live rising smoke curls & tiny glowing ember sparks from the lit TipSocket!
-    /// - LMB ("Estocada Fuego"): Snappy forward fire thrust/lunge ("Estocada de Piti") jabbing the glowing ember tip
-    ///   straight forward (3.8m range, 52 fire dmg, focused forward fire jet VFX, Burn DOT 12 dmg/s for 4.0s).
-    /// - RMB ("Soplar Humo"): Hold-to-channel Orcs Must Die! Mana Smoke/Fire Flamethrower ("Soplido Lanzallamas")!
-    ///   Consumes Mana (~26/s) while held to blast a continuous 8.5m cone of billowing smoke & glowing fire embers
-    ///   ticking every 0.14s (11 dmg/tick ≈ 78 DPS, light pushback, 45% smoke choke slow, Burn DOT 14 dmg/s for 3.5s).
+    /// - Continuous real ParticleSystem rising smoke curls & tiny glowing ember sparks from the lit TipSocket!
+    /// - LMB ("Swing / Estocada Fuego"): Punchy alternating 2-hit fiery melee combo!
+    ///   * Hit 1 (Swing / Barrido de Fuego): Wide fiery horizontal sweep with burning particle arc trail + Sword_Attack hero motion!
+    ///   * Hit 2 (Thrust / Estocada de Piti): Snappy forward fire-poke jab straight at the target with blazing lance + Punch_Cross motion!
+    /// - RMB ("Soplar Humo / Llamarada"): Hold-to-channel real Unity ParticleSystem Mana Flamethrower!
+    ///   Emits dense billowing yellow->orange->red flame tongues, thick warm/dark cigarette smoke plumes,
+    ///   sizzling stretched ember sparks, and a dynamic flickering fire PointLight while scorching enemies in an 8.5m cone!
     /// </summary>
     public class GiantCigaretteWeapon : WeaponBase
     {
-        [Header("Primary: Estocada Fuego (Forward Fire Thrust)")]
-        public float thrustRange = 3.8f;
-        public float thrustHalfAngleDegrees = 32f;
-        public float thrustDamage = 52f;
-        public float thrustKnockback = 9.5f;
-        public float thrustUpwardLift = 3.2f;
-        public float thrustBurnDps = 12.0f;
-        public float thrustBurnDuration = 4.0f;
+        [Header("Primary Combo Hit 1: Fiery Horizontal Swing")]
+        public float swingRange = 3.85f;
+        public float swingArcDegrees = 128f;
+        public float swingDamage = 44f;
+        public float swingKnockback = 9.0f;
+        public float swingUpwardLift = 3.0f;
+        public float swingBurnDps = 12.0f;
+        public float swingBurnDuration = 4.0f;
 
-        [Header("Secondary: Soplar Humo (Hold-to-Channel Mana Flamethrower)")]
+        [Header("Primary Combo Hit 2: Estocada Fuego (Forward Fire Thrust)")]
+        public float thrustRange = 4.35f;
+        public float thrustHalfAngleDegrees = 34f;
+        public float thrustDamage = 58f;
+        public float thrustKnockback = 12.0f;
+        public float thrustUpwardLift = 3.8f;
+        public float thrustBurnDps = 14.0f;
+        public float thrustBurnDuration = 4.5f;
+
+        [Header("Secondary: Soplar Humo / Llamarada (Hold-to-Channel Mana Flamethrower)")]
         public float flameConeRange = 8.5f;
         public float flameConeHalfAngleDegrees = 26f;
         public float flameTickInterval = 0.14f;
@@ -38,15 +50,27 @@ namespace Orcos4.Gameplay
 
         [Header("Lit Ember Tip VFX")]
         public Transform tipSocket;
-        public float smokeEmitInterval = 0.18f;
-        public float channelVfxInterval = 0.055f;
+        public float comboResetWindow = 1.25f;
 
-        private float _smokeEmitTimer;
-        private int _smokeTickCount;
+        private int _comboStep;
+        private float _comboResetTimer;
         private float _channelDamageTimer;
-        private float _channelVfxTimer;
         private bool _isActivelyBlowing;
-        private Shader _cachedVfxShader;
+
+        // Real ParticleSystem rigs attached to the lit tip (zero primitive cubes/spheres!)
+        private Transform _tipVfxRoot;
+        private Transform _flamethrowerAimPivot;
+        private ParticleSystem _ambientSmokePs;
+        private ParticleSystem _ambientEmberPs;
+        private ParticleSystem _flamethrowerAlphaPs;
+        private ParticleSystem _flamethrowerAdditivePs;
+        private ParticleSystem _flamethrowerSmokePs;
+        private ParticleSystem _flamethrowerEmberPs;
+        private Light _tipFireLight;
+        private float _lightFlickerPhase;
+        private float _attackLightFlash;
+        private Vector3 _lastAimDirection = Vector3.forward;
+        private bool _vfxInitialized;
 
         public override bool SupportsSecondaryChannel => true;
         public override bool IsSecondaryChanneling => _isActivelyBlowing;
@@ -55,14 +79,36 @@ namespace Orcos4.Gameplay
         {
             weaponDisplayName = "Cigarrillo Gigante";
             category = WeaponCategory.Melee;
-            primaryAbilityName = "Estocada Fuego";
-            secondaryAbilityName = "Soplar Humo (Maná)";
-            primaryCooldown = 0.44f;
+            primaryAbilityName = "Swing / Estocada";
+            secondaryAbilityName = "Llamarada (Maná)";
+            primaryCooldown = 0.42f;
             secondaryCooldown = 0.25f;
 
             if (tipSocket == null)
             {
                 tipSocket = FindChildByName(transform, "TipSocket");
+            }
+        }
+
+        protected override void Start()
+        {
+            base.Start();
+            EnsureParticleRigs();
+        }
+
+        private void OnDisable()
+        {
+            StopSecondaryChannel();
+            SetParticlePlaying(_ambientSmokePs, false);
+            SetParticlePlaying(_ambientEmberPs, false);
+        }
+
+        private void OnEnable()
+        {
+            if (_vfxInitialized && !_isActivelyBlowing)
+            {
+                SetParticlePlaying(_ambientSmokePs, true);
+                SetParticlePlaying(_ambientEmberPs, true);
             }
         }
 
@@ -77,20 +123,27 @@ namespace Orcos4.Gameplay
             base.Update();
 
             float dt = Time.deltaTime;
-            // Ambient rising smoke & ember sparks from the lit tip when not blasting the flamethrower
-            if (!_isActivelyBlowing)
+            if (dt <= 0f) return;
+
+            if (_comboResetTimer > 0f)
             {
-                _smokeEmitTimer -= dt;
-                if (_smokeEmitTimer <= 0f)
+                _comboResetTimer -= dt;
+                if (_comboResetTimer <= 0f)
                 {
-                    _smokeEmitTimer = Mathf.Max(0.10f, smokeEmitInterval);
-                    SpawnLitTipAmbientPuff();
+                    _comboStep = 0;
                 }
             }
+
+            if (_attackLightFlash > 0f)
+            {
+                _attackLightFlash = Mathf.Max(0f, _attackLightFlash - dt * 4.5f);
+            }
+
+            UpdateTipLightAndAim(dt);
         }
 
         // =====================================================================
-        //  LMB PRIMARY: ESTOCADA DE PITI (SNAPPY FORWARD FIRE THRUST)
+        //  LMB PRIMARY: ALTERNATING FIERY SWING + FIRE-POKE THRUST COMBO
         // =====================================================================
 
         protected override void OnPrimaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
@@ -98,28 +151,65 @@ namespace Orcos4.Gameplay
             if (owner == null) return;
 
             StopSecondaryChannel();
+            EnsureParticleRigs();
 
             Vector3 origin = owner.position + Vector3.up * 1.15f;
-            Vector3 thrustDir = aimPoint - origin;
-            thrustDir.y = 0f;
-            if (thrustDir.sqrMagnitude < 0.001f) thrustDir = owner.forward;
-            thrustDir.Normalize();
+            Vector3 attackDir = aimPoint - origin;
+            attackDir.y = 0f;
+            if (attackDir.sqrMagnitude < 0.001f) attackDir = owner.forward;
+            attackDir.Normalize();
+            _lastAimDirection = attackDir;
 
-            // Crisp two-phase thrust ("estocada"): quick pullback along -Y, then explosive lunge forward along +Y (tip axis!)
-            PlayProceduralThrust(
-                new Vector3(0f, -0.22f, -0.04f),
-                new Vector3(0f, 0.54f, 0.08f),
-                new Vector3(12f, 0f, -8f),
-                0.30f);
+            bool isThrustHit = (_comboStep == 1);
+            _comboStep = (_comboStep + 1) % 2;
+            _comboResetTimer = comboResetWindow;
+            _attackLightFlash = 1.0f;
 
-            // Focused forward fire-thrust jet & scorch spark burst right from the lit tip!
+            var loco = owner.GetComponent<HeroLocomotionController>();
             Vector3 tipPos = GetLitTipPosition();
-            SpawnFireThrustJetVfx(tipPos, thrustDir);
+            int hits;
 
-            int hits = ApplyFireThrustHit(owner, origin, thrustDir);
-            if (orbitCam != null)
+            if (!isThrustHit)
             {
-                orbitCam.AddShake(hits > 0 ? 0.28f : 0.09f);
+                // HIT 1: WIDE FIERY HORIZONTAL SWING ("Barrido de Fuego")!
+                if (loco != null)
+                {
+                    loco.RequestMeleeSwingForCurrentFrame();
+                }
+
+                // Bold, unmistakable horizontal fiery sweep motion on the Giant Cigarette itself!
+                PlayProceduralSwing(
+                    new Vector3(-0.08f, 0.14f, 0.26f),
+                    new Vector3(68f, -108f, 52f),
+                    0.30f,
+                    false);
+
+                GameplayVfx.SpawnFireSlashArc(origin, attackDir, swingRange, swingArcDegrees, reverseSweep: false);
+                GameplayVfx.SpawnFireImpactBurst(tipPos + attackDir * 0.35f, flameCount: 5, sparkCount: 10);
+
+                hits = ApplyFireSwingHit(owner, origin, attackDir);
+                if (orbitCam != null)
+                {
+                    orbitCam.AddShake(hits > 0 ? 0.24f : 0.08f);
+                }
+            }
+            else
+            {
+                // HIT 2: SNAPPY FORWARD FIRE-POKE THRUST ("Estocada de Piti")!
+                // Hero plays TriggerThrust (Punch_Cross) automatically via HeroCombatAndLoadout!
+                PlayProceduralThrust(
+                    new Vector3(0f, -0.26f, -0.06f),
+                    new Vector3(0f, 0.68f, 0.14f),
+                    new Vector3(32f, 0f, -10f),
+                    0.30f);
+
+                GameplayVfx.SpawnFireThrustBurst(tipPos, attackDir, thrustRange);
+
+                hits = ApplyFireThrustHit(owner, origin, attackDir);
+                if (orbitCam != null)
+                {
+                    orbitCam.AddShake(hits > 0 ? 0.32f : 0.11f);
+                }
             }
         }
 
@@ -127,18 +217,22 @@ namespace Orcos4.Gameplay
         protected override void OnSecondaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
         {
             if (owner == null) return;
+            EnsureParticleRigs();
+
             Vector3 origin = owner.position + Vector3.up * 1.12f;
             Vector3 forward = aimPoint - origin;
             forward.y = 0f;
             if (forward.sqrMagnitude < 0.001f) forward = owner.forward;
             forward.Normalize();
 
-            SpawnFlamethrowerStreamVfx(GetLitTipPosition(), forward);
+            _lastAimDirection = forward;
+            _attackLightFlash = 1.0f;
+            GameplayVfx.SpawnFireThrustBurst(GetLitTipPosition(), forward, flameConeRange * 0.65f);
             ApplyFlamethrowerConeTick(owner, origin, forward);
         }
 
         // =====================================================================
-        //  RMB SECONDARY: SOPLIDO LANZALLAMAS (HOLD-TO-CHANNEL MANA FLAMETHROWER)
+        //  RMB SECONDARY: REAL PARTICLE SYSTEM MANA FLAMETHROWER ("LLAMARADA")
         // =====================================================================
 
         public override bool TrySecondaryChannel(
@@ -154,7 +248,8 @@ namespace Orcos4.Gameplay
                 return false;
             }
 
-            // Require a small minimum mana threshold to ignite, then drain smoothly while held!
+            EnsureParticleRigs();
+
             float requiredThisFrame = manaCostPerSecond * dt;
             if (!_isActivelyBlowing && !combat.HasMana(minManaToStartChannel))
             {
@@ -167,31 +262,31 @@ namespace Orcos4.Gameplay
                 return false;
             }
 
-            if (!_isActivelyBlowing)
-            {
-                _isActivelyBlowing = true;
-                _channelDamageTimer = 0f; // Instant first flame tick on press!
-                _channelVfxTimer = 0f;
-            }
-
-            // Tilt and hold the Giant Cigarette forward so Mihail blows a scorching stream straight ahead!
-            SetChannelPose(true, new Vector3(0f, 0.16f, 0.06f), new Vector3(16f, 0f, -10f));
-
             Vector3 origin = owner.position + Vector3.up * 1.12f;
             Vector3 blowDir = aimPoint - origin;
             blowDir.y = 0f;
             if (blowDir.sqrMagnitude < 0.001f) blowDir = owner.forward;
             blowDir.Normalize();
+            _lastAimDirection = blowDir;
 
-            Vector3 tipPos = GetLitTipPosition();
-
-            // Continuous streaming fire + thick billowing smoke puffs every 0.055s!
-            _channelVfxTimer -= dt;
-            if (_channelVfxTimer <= 0f)
+            if (!_isActivelyBlowing)
             {
-                _channelVfxTimer = channelVfxInterval;
-                SpawnFlamethrowerStreamVfx(tipPos, blowDir);
+                _isActivelyBlowing = true;
+                _channelDamageTimer = 0f; // Instant first flame tick on press!
+
+                // Pause gentle idle smoke wisps and ignite the roaring 4-layer ParticleSystem Flamethrower!
+                SetParticlePlaying(_ambientSmokePs, false);
+                SetParticlePlaying(_ambientEmberPs, false);
+                OrientFlamethrowerPivot(blowDir);
+                SetFlamethrowerEmission(true);
             }
+            else
+            {
+                OrientFlamethrowerPivot(blowDir);
+            }
+
+            // Tilt and hold the Giant Cigarette forward with lively pressure rumble!
+            SetChannelPose(true, new Vector3(0f, 0.20f, 0.08f), new Vector3(24f, 0f, -10f));
 
             // Rapid flamethrower damage & burn/choke ticks every 0.14s!
             _channelDamageTimer -= dt;
@@ -201,7 +296,7 @@ namespace Orcos4.Gameplay
                 int hits = ApplyFlamethrowerConeTick(owner, origin, blowDir);
                 if (orbitCam != null)
                 {
-                    orbitCam.AddShake(hits > 0 ? 0.09f : 0.03f);
+                    orbitCam.AddShake(hits > 0 ? 0.10f : 0.035f);
                 }
             }
 
@@ -210,9 +305,59 @@ namespace Orcos4.Gameplay
 
         public override void StopSecondaryChannel()
         {
-            _isActivelyBlowing = false;
+            if (_isActivelyBlowing)
+            {
+                _isActivelyBlowing = false;
+                SetFlamethrowerEmission(false);
+                if (isActiveAndEnabled)
+                {
+                    SetParticlePlaying(_ambientSmokePs, true);
+                    SetParticlePlaying(_ambientEmberPs, true);
+                }
+            }
             SetChannelPose(false, Vector3.zero, Vector3.zero);
             base.StopSecondaryChannel();
+        }
+
+        // =====================================================================
+        //  COMBAT HIT DETECTION (SWING CLEAVE, THRUST POKE, FLAMETHROWER CONE)
+        // =====================================================================
+
+        private int ApplyFireSwingHit(Transform owner, Vector3 origin, Vector3 forward)
+        {
+            Collider[] cols = Physics.OverlapSphere(origin, swingRange, ~0, QueryTriggerInteraction.Ignore);
+            var hitEnemies = new HashSet<IDamageableEnemy>();
+            float minDot = Mathf.Cos(swingArcDegrees * 0.5f * Mathf.Deg2Rad);
+
+            for (int i = 0; i < cols.Length; i++)
+            {
+                var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
+                if (enemy == null || enemy.IsDead || !hitEnemies.Add(enemy)) continue;
+
+                Vector3 toEnemy = enemy.EnemyTransform.position - owner.position;
+                toEnemy.y = 0f;
+                float dist = toEnemy.magnitude;
+                if (dist > swingRange + 0.45f) continue;
+
+                if (dist > 0.75f)
+                {
+                    Vector3 dirToEnemy = toEnemy / dist;
+                    if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
+                }
+
+                Vector3 pushDir = dist > 0.1f
+                    ? Vector3.Slerp(forward, toEnemy / dist, 0.40f).normalized
+                    : forward;
+                Vector3 impulse = pushDir * swingKnockback + Vector3.up * swingUpwardLift;
+
+                enemy.TakeHit(swingDamage, impulse);
+                enemy.ApplyBurn(swingBurnDps, swingBurnDuration);
+
+                Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.05f;
+                GameplayVfx.SpawnFireImpactBurst(hitPoint, flameCount: 7, sparkCount: 12);
+            }
+
+            return hitEnemies.Count;
         }
 
         private int ApplyFireThrustHit(Transform owner, Vector3 origin, Vector3 forward)
@@ -247,7 +392,7 @@ namespace Orcos4.Gameplay
                 enemy.ApplyBurn(thrustBurnDps, thrustBurnDuration);
 
                 Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.05f;
-                GameplayVfx.SpawnImpactBurst(hitPoint, new Color(1.0f, 0.34f, 0.05f), new Color(1.0f, 0.90f, 0.28f), 12, 8.2f);
+                GameplayVfx.SpawnFireImpactBurst(hitPoint, flameCount: 9, sparkCount: 16);
             }
 
             return hitEnemies.Count;
@@ -276,7 +421,6 @@ namespace Orcos4.Gameplay
                     if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
                 }
 
-                // Gentle pushback keeps enemies bathed in the scorching smoke stream while still nudging pier-edge foes!
                 Vector3 pushDir = dist > 0.2f
                     ? Vector3.Slerp(forward, toEnemy / dist, 0.25f).normalized
                     : forward;
@@ -285,14 +429,12 @@ namespace Orcos4.Gameplay
                 enemy.TakeHit(flameDamagePerTick, impulse, flameSlowDuration, flameSlowMultiplier);
                 enemy.ApplyBurn(flameBurnDps, flameBurnDuration);
 
-                if (Random.value < 0.55f)
+                if (Random.value < 0.45f)
                 {
-                    GameplayVfx.SpawnImpactBurst(
+                    GameplayVfx.SpawnFireImpactBurst(
                         enemy.EnemyTransform.position + Vector3.up * 1.05f,
-                        new Color(1.0f, 0.44f, 0.08f),
-                        new Color(0.75f, 0.72f, 0.68f),
-                        4,
-                        4.8f);
+                        flameCount: 4,
+                        sparkCount: 6);
                 }
             }
 
@@ -300,190 +442,503 @@ namespace Orcos4.Gameplay
         }
 
         // =====================================================================
-        //  STYLIZED URP VFX (FIRE THRUST JET + STREAMING FLAMETHROWER + LIT TIP)
+        //  REAL UNITY PARTICLE SYSTEM FLAMETHROWER + AMBIENT LIT TIP RIG
         // =====================================================================
 
-        private void SpawnFireThrustJetVfx(Vector3 tipPos, Vector3 forward)
+        private void EnsureParticleRigs()
         {
-            Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
+            if (_vfxInitialized) return;
+            _vfxInitialized = true;
 
-            // 1. Sharp piercing lance of fire bursts shooting forward along the estocada!
-            for (int i = 0; i < 8; i++)
+            if (tipSocket == null)
             {
-                float frac = i / 7f;
-                Vector3 pos = tipPos + forward * (frac * 1.15f) + right * Random.Range(-0.12f, 0.12f) + Vector3.up * Random.Range(-0.08f, 0.12f);
-                Color flameCol = Color.Lerp(new Color(1.0f, 0.92f, 0.35f, 1f), new Color(1.0f, 0.30f, 0.04f, 1f), frac);
-
-                float sz = Mathf.Lerp(0.16f, 0.34f, frac);
-                SpawnVfxPrimitive(
-                    i % 2 == 0 ? PrimitiveType.Sphere : PrimitiveType.Cube,
-                    "Vfx_FireThrustCore",
-                    pos,
-                    forward * Random.Range(9.5f, 15.5f) + right * Random.Range(-0.9f, 0.9f) + Vector3.up * Random.Range(-0.3f, 0.8f),
-                    Random.insideUnitSphere * 420f,
-                    0.05f,
-                    Random.Range(0.18f, 0.30f),
-                    new Vector3(sz, sz, sz * 1.9f),
-                    Vector3.zero,
-                    flameCol,
-                    3.6f);
+                tipSocket = FindChildByName(transform, "TipSocket");
             }
 
-            // 2. Scorch ember flash sparks + tiny ash ring at the tip
-            GameplayVfx.SpawnImpactBurst(tipPos + forward * 0.55f, new Color(1.0f, 0.44f, 0.06f), new Color(1.0f, 0.90f, 0.30f), 10, 8.8f);
+            var rootGo = new GameObject("Cigarette_TipParticleRig");
+            if (tipSocket != null)
+            {
+                rootGo.transform.SetParent(tipSocket, false);
+                rootGo.transform.localPosition = Vector3.zero;
+                rootGo.transform.localRotation = Quaternion.identity;
+            }
+            else
+            {
+                rootGo.transform.SetParent(transform, false);
+                rootGo.transform.localPosition = new Vector3(0f, 1.38f, 0f);
+                rootGo.transform.localRotation = Quaternion.identity;
+            }
+            _tipVfxRoot = rootGo.transform;
+
+            var pivotGo = new GameObject("FlamethrowerAimPivot");
+            pivotGo.transform.SetParent(_tipVfxRoot, false);
+            pivotGo.transform.localPosition = Vector3.zero;
+            pivotGo.transform.localRotation = Quaternion.identity;
+            _flamethrowerAimPivot = pivotGo.transform;
+
+            Material fireAlphaMat = GameplayVfx.LoadFireFlameAlphaMaterial();
+            Material fireAddMat = GameplayVfx.LoadFireFlameAdditiveMaterial();
+            Material smokeMat = GameplayVfx.LoadSmokePlumeAlphaMaterial();
+            Material emberMat = GameplayVfx.LoadEmberSparkAdditiveMaterial();
+
+            BuildAmbientLitTipSystems(smokeMat, emberMat);
+            BuildFlamethrowerSystems(fireAlphaMat, fireAddMat, smokeMat, emberMat);
+            BuildTipFireLight();
+
+            SetParticlePlaying(_ambientSmokePs, true);
+            SetParticlePlaying(_ambientEmberPs, true);
+            SetFlamethrowerEmission(false);
         }
 
-        private void SpawnFlamethrowerStreamVfx(Vector3 tipPos, Vector3 forward)
+        private void BuildAmbientLitTipSystems(Material smokeMat, Material emberMat)
         {
-            Vector3 right = Vector3.Cross(Vector3.up, forward).normalized;
-
-            // 1. Blazing fire core jetting straight out of the glowing Winston Selection tip!
-            for (int i = 0; i < 2; i++)
+            // 1. Gentle rising cigarette smoke wisps from the lit tip
+            var smokeGo = new GameObject("PS_TipAmbientSmoke");
+            smokeGo.transform.SetParent(_tipVfxRoot, false);
+            _ambientSmokePs = smokeGo.AddComponent<ParticleSystem>();
+            _ambientSmokePs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             {
-                Vector3 spread = right * Random.Range(-0.22f, 0.22f) + Vector3.up * Random.Range(-0.15f, 0.22f);
-                Vector3 dir = (forward + spread).normalized;
-                Color fireCol = (i == 0)
-                    ? new Color(1.0f, 0.82f, 0.22f, 1f)
-                    : new Color(1.0f, 0.36f, 0.05f, 1f);
+                var m = _ambientSmokePs.main;
+                m.loop = true;
+                m.playOnAwake = false;
+                m.simulationSpace = ParticleSystemSimulationSpace.World;
+                m.startLifetime = new ParticleSystem.MinMaxCurve(0.85f, 1.35f);
+                m.startSpeed = new ParticleSystem.MinMaxCurve(0.15f, 0.35f);
+                m.startSize = new ParticleSystem.MinMaxCurve(0.14f, 0.24f);
+                m.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+                m.gravityModifier = -0.14f;
+                m.maxParticles = 32;
 
-                SpawnVfxPrimitive(
-                    PrimitiveType.Sphere,
-                    "Vfx_CigFlameJet",
-                    tipPos + forward * 0.12f + Random.insideUnitSphere * 0.08f,
-                    dir * Random.Range(11.5f, 16.5f),
-                    Random.insideUnitSphere * 280f,
-                    -0.08f,
-                    Random.Range(0.36f, 0.54f),
-                    Vector3.one * Random.Range(0.14f, 0.22f),
-                    Vector3.one * Random.Range(0.55f, 0.88f),
-                    fireCol,
-                    3.8f);
+                var em = _ambientSmokePs.emission;
+                em.enabled = true;
+                em.rateOverTime = 8f;
+
+                var sh = _ambientSmokePs.shape;
+                sh.enabled = true;
+                sh.shapeType = ParticleSystemShapeType.Sphere;
+                sh.radius = 0.05f;
+
+                var col = _ambientSmokePs.colorOverLifetime;
+                col.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(0.86f, 0.85f, 0.84f), 0f),
+                        new GradientColorKey(new Color(0.68f, 0.69f, 0.72f), 1f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0f, 0f),
+                        new GradientAlphaKey(0.46f, 0.18f),
+                        new GradientAlphaKey(0f, 1f)
+                    });
+                col.color = new ParticleSystem.MinMaxGradient(g);
+
+                var size = _ambientSmokePs.sizeOverLifetime;
+                size.enabled = true;
+                size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                    new Keyframe(0f, 0.45f),
+                    new Keyframe(0.55f, 1.25f),
+                    new Keyframe(1f, 2.0f)));
+
+                var noise = _ambientSmokePs.noise;
+                noise.enabled = true;
+                noise.strength = 0.25f;
+                noise.frequency = 1.5f;
+
+                ConfigureParticleRenderer(_ambientSmokePs, smokeMat, stretched: false);
             }
 
-            // 2. Thick billowing smoke & hot ash clouds surging up to 8.5m!
-            for (int i = 0; i < 2; i++)
+            // 2. Tiny glowing ember cinders drifting off the lit cherry tip
+            var emberGo = new GameObject("PS_TipAmbientEmbers");
+            emberGo.transform.SetParent(_tipVfxRoot, false);
+            _ambientEmberPs = emberGo.AddComponent<ParticleSystem>();
+            _ambientEmberPs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             {
-                Vector3 spread = right * Random.Range(-0.34f, 0.34f) + Vector3.up * Random.Range(-0.14f, 0.30f);
-                Vector3 dir = (forward + spread).normalized;
-                Color smokeCol = (i == 0)
-                    ? new Color(0.72f, 0.72f, 0.75f, 0.92f)
-                    : new Color(0.84f, 0.58f, 0.34f, 0.90f);
+                var m = _ambientEmberPs.main;
+                m.loop = true;
+                m.playOnAwake = false;
+                m.simulationSpace = ParticleSystemSimulationSpace.World;
+                m.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.65f);
+                m.startSpeed = new ParticleSystem.MinMaxCurve(0.45f, 1.15f);
+                m.startSize = new ParticleSystem.MinMaxCurve(0.035f, 0.075f);
+                m.gravityModifier = -0.10f;
+                m.maxParticles = 24;
 
-                SpawnVfxPrimitive(
-                    PrimitiveType.Sphere,
-                    "Vfx_CigBlowSmoke",
-                    tipPos + forward * 0.25f + Random.insideUnitSphere * 0.12f,
-                    dir * Random.Range(9.5f, 14.5f) + Vector3.up * 0.85f,
-                    Random.insideUnitSphere * 150f,
-                    -0.10f,
-                    Random.Range(0.52f, 0.78f),
-                    Vector3.one * Random.Range(0.22f, 0.34f),
-                    Vector3.one * Random.Range(0.95f, 1.55f),
-                    smokeCol,
-                    0.40f);
+                var em = _ambientEmberPs.emission;
+                em.enabled = true;
+                em.rateOverTime = 5f;
+
+                var sh = _ambientEmberPs.shape;
+                sh.enabled = true;
+                sh.shapeType = ParticleSystemShapeType.Sphere;
+                sh.radius = 0.06f;
+
+                var col = _ambientEmberPs.colorOverLifetime;
+                col.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(1.0f, 0.92f, 0.45f), 0f),
+                        new GradientColorKey(new Color(1.0f, 0.36f, 0.04f), 1f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(1f, 0f),
+                        new GradientAlphaKey(0f, 1f)
+                    });
+                col.color = new ParticleSystem.MinMaxGradient(g);
+
+                ConfigureParticleRenderer(_ambientEmberPs, emberMat, stretched: true, velocityScale: 0.03f, lengthScale: 1.4f);
             }
-
-            // 3. Hot glowing ember cinders crackling through the cone
-            SpawnVfxPrimitive(
-                PrimitiveType.Cube,
-                "Vfx_CigFlameCinder",
-                tipPos + Random.insideUnitSphere * 0.10f,
-                (forward + right * Random.Range(-0.32f, 0.32f) + Vector3.up * Random.Range(0.05f, 0.30f)).normalized * Random.Range(13f, 18f),
-                Random.insideUnitSphere * 640f,
-                0.22f,
-                Random.Range(0.32f, 0.52f),
-                Vector3.one * Random.Range(0.05f, 0.10f),
-                Vector3.zero,
-                new Color(1.0f, 0.60f, 0.10f, 1f),
-                4.0f);
         }
 
-        private void SpawnLitTipAmbientPuff()
+        private void BuildFlamethrowerSystems(Material fireAlphaMat, Material fireAddMat, Material smokeMat, Material emberMat)
         {
-            Vector3 tipPos = GetLitTipPosition();
-            _smokeTickCount++;
-
-            Color smokeCol = Color.Lerp(new Color(0.76f, 0.77f, 0.80f, 0.90f), new Color(0.90f, 0.88f, 0.85f, 0.90f), Random.value);
-            SpawnVfxPrimitive(
-                PrimitiveType.Sphere,
-                "Vfx_CigSmokePuff",
-                tipPos + Random.insideUnitSphere * 0.035f,
-                new Vector3(Random.Range(-0.28f, 0.28f), Random.Range(0.75f, 1.25f), Random.Range(-0.28f, 0.28f)),
-                Random.insideUnitSphere * 95f,
-                0f,
-                Random.Range(0.65f, 0.95f),
-                Vector3.one * Random.Range(0.06f, 0.09f),
-                Vector3.one * Random.Range(0.22f, 0.30f),
-                smokeCol,
-                0.20f);
-
-            if (_smokeTickCount % 2 == 0)
+            // 1. Saturated Alpha Flame Body (vivid deep orange -> crimson tongues that read clearly even in sunny Salou daylight!)
+            var alphaGo = new GameObject("PS_Flamethrower_BodyAlpha");
+            alphaGo.transform.SetParent(_flamethrowerAimPivot, false);
+            _flamethrowerAlphaPs = alphaGo.AddComponent<ParticleSystem>();
+            _flamethrowerAlphaPs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             {
-                Color emberCol = Random.value > 0.45f
-                    ? new Color(1.0f, 0.46f, 0.06f, 1f)
-                    : new Color(1.0f, 0.84f, 0.22f, 1f);
-                SpawnVfxPrimitive(
-                    PrimitiveType.Cube,
-                    "Vfx_CigEmberSpark",
-                    tipPos + Random.insideUnitSphere * 0.05f,
-                    new Vector3(Random.Range(-0.65f, 0.65f), Random.Range(1.1f, 2.0f), Random.Range(-0.65f, 0.65f)),
-                    Random.insideUnitSphere * 420f,
-                    0.18f,
-                    Random.Range(0.32f, 0.55f),
-                    Vector3.one * Random.Range(0.025f, 0.045f),
-                    Vector3.zero,
-                    emberCol,
-                    3.2f);
+                var m = _flamethrowerAlphaPs.main;
+                m.loop = true;
+                m.playOnAwake = false;
+                m.simulationSpace = ParticleSystemSimulationSpace.World;
+                m.startLifetime = new ParticleSystem.MinMaxCurve(0.46f, 0.68f);
+                m.startSpeed = new ParticleSystem.MinMaxCurve(11.5f, 15.8f);
+                m.startSize = new ParticleSystem.MinMaxCurve(0.32f, 0.56f);
+                m.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+                m.gravityModifier = -0.14f;
+                m.maxParticles = 128;
+
+                var em = _flamethrowerAlphaPs.emission;
+                em.enabled = true;
+                em.rateOverTime = 62f;
+
+                var sh = _flamethrowerAlphaPs.shape;
+                sh.enabled = true;
+                sh.shapeType = ParticleSystemShapeType.Cone;
+                sh.angle = 13f;
+                sh.radius = 0.08f;
+
+                var col = _flamethrowerAlphaPs.colorOverLifetime;
+                col.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(1.00f, 0.90f, 0.26f), 0.00f),
+                        new GradientColorKey(new Color(1.00f, 0.45f, 0.04f), 0.34f),
+                        new GradientColorKey(new Color(0.86f, 0.14f, 0.02f), 0.72f),
+                        new GradientColorKey(new Color(0.28f, 0.04f, 0.02f), 1.00f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.00f, 0.00f),
+                        new GradientAlphaKey(0.92f, 0.10f),
+                        new GradientAlphaKey(0.74f, 0.62f),
+                        new GradientAlphaKey(0.00f, 1.00f)
+                    });
+                col.color = new ParticleSystem.MinMaxGradient(g);
+
+                var size = _flamethrowerAlphaPs.sizeOverLifetime;
+                size.enabled = true;
+                size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                    new Keyframe(0.00f, 0.45f),
+                    new Keyframe(0.45f, 1.75f),
+                    new Keyframe(1.00f, 2.35f)));
+
+                var rot = _flamethrowerAlphaPs.rotationOverLifetime;
+                rot.enabled = true;
+                rot.z = new ParticleSystem.MinMaxCurve(-2.8f, 2.8f);
+
+                var noise = _flamethrowerAlphaPs.noise;
+                noise.enabled = true;
+                noise.strength = 0.85f;
+                noise.frequency = 1.9f;
+                noise.scrollSpeed = 1.8f;
+
+                ConfigureParticleRenderer(_flamethrowerAlphaPs, fireAlphaMat, stretched: false);
+            }
+
+            // 2. Blazing Bright Yellow-Orange Additive Inner Flame Core
+            var addGo = new GameObject("PS_Flamethrower_CoreAdditive");
+            addGo.transform.SetParent(_flamethrowerAimPivot, false);
+            _flamethrowerAdditivePs = addGo.AddComponent<ParticleSystem>();
+            _flamethrowerAdditivePs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            {
+                var m = _flamethrowerAdditivePs.main;
+                m.loop = true;
+                m.playOnAwake = false;
+                m.simulationSpace = ParticleSystemSimulationSpace.World;
+                m.startLifetime = new ParticleSystem.MinMaxCurve(0.32f, 0.50f);
+                m.startSpeed = new ParticleSystem.MinMaxCurve(12.5f, 16.8f);
+                m.startSize = new ParticleSystem.MinMaxCurve(0.22f, 0.40f);
+                m.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+                m.gravityModifier = -0.08f;
+                m.maxParticles = 96;
+
+                var em = _flamethrowerAdditivePs.emission;
+                em.enabled = true;
+                em.rateOverTime = 48f;
+
+                var sh = _flamethrowerAdditivePs.shape;
+                sh.enabled = true;
+                sh.shapeType = ParticleSystemShapeType.Cone;
+                sh.angle = 9f;
+                sh.radius = 0.06f;
+
+                var col = _flamethrowerAdditivePs.colorOverLifetime;
+                col.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(1.00f, 0.98f, 0.72f), 0.00f),
+                        new GradientColorKey(new Color(1.00f, 0.72f, 0.14f), 0.35f),
+                        new GradientColorKey(new Color(1.00f, 0.28f, 0.02f), 0.78f),
+                        new GradientColorKey(new Color(0.40f, 0.04f, 0.00f), 1.00f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.00f, 0.00f),
+                        new GradientAlphaKey(0.95f, 0.10f),
+                        new GradientAlphaKey(0.55f, 0.62f),
+                        new GradientAlphaKey(0.00f, 1.00f)
+                    });
+                col.color = new ParticleSystem.MinMaxGradient(g);
+
+                var size = _flamethrowerAdditivePs.sizeOverLifetime;
+                size.enabled = true;
+                size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                    new Keyframe(0.00f, 0.45f),
+                    new Keyframe(0.45f, 1.45f),
+                    new Keyframe(1.00f, 0.35f)));
+
+                ConfigureParticleRenderer(_flamethrowerAdditivePs, fireAddMat, stretched: false);
+            }
+
+            // 3. Thick Billowing Warm/Dark Cigarette Smoke Plumes surging across the 8.5m cone!
+            var smokeGo = new GameObject("PS_Flamethrower_SmokePlume");
+            smokeGo.transform.SetParent(_flamethrowerAimPivot, false);
+            smokeGo.transform.localPosition = new Vector3(0f, 0f, 0.35f);
+            _flamethrowerSmokePs = smokeGo.AddComponent<ParticleSystem>();
+            _flamethrowerSmokePs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            {
+                var m = _flamethrowerSmokePs.main;
+                m.loop = true;
+                m.playOnAwake = false;
+                m.simulationSpace = ParticleSystemSimulationSpace.World;
+                m.startLifetime = new ParticleSystem.MinMaxCurve(0.75f, 1.15f);
+                m.startSpeed = new ParticleSystem.MinMaxCurve(8.5f, 13.0f);
+                m.startSize = new ParticleSystem.MinMaxCurve(0.42f, 0.68f);
+                m.startRotation = new ParticleSystem.MinMaxCurve(0f, Mathf.PI * 2f);
+                m.gravityModifier = -0.22f;
+                m.maxParticles = 84;
+
+                var em = _flamethrowerSmokePs.emission;
+                em.enabled = true;
+                em.rateOverTime = 30f;
+
+                var sh = _flamethrowerSmokePs.shape;
+                sh.enabled = true;
+                sh.shapeType = ParticleSystemShapeType.Cone;
+                sh.angle = 18f;
+                sh.radius = 0.14f;
+
+                var col = _flamethrowerSmokePs.colorOverLifetime;
+                col.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(0.84f, 0.66f, 0.48f), 0.00f),
+                        new GradientColorKey(new Color(0.56f, 0.54f, 0.54f), 0.40f),
+                        new GradientColorKey(new Color(0.24f, 0.24f, 0.26f), 1.00f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(0.00f, 0.00f),
+                        new GradientAlphaKey(0.56f, 0.22f),
+                        new GradientAlphaKey(0.42f, 0.68f),
+                        new GradientAlphaKey(0.00f, 1.00f)
+                    });
+                col.color = new ParticleSystem.MinMaxGradient(g);
+
+                var size = _flamethrowerSmokePs.sizeOverLifetime;
+                size.enabled = true;
+                size.size = new ParticleSystem.MinMaxCurve(1f, new AnimationCurve(
+                    new Keyframe(0.00f, 0.65f),
+                    new Keyframe(0.45f, 1.85f),
+                    new Keyframe(1.00f, 2.85f)));
+
+                var noise = _flamethrowerSmokePs.noise;
+                noise.enabled = true;
+                noise.strength = 0.95f;
+                noise.frequency = 1.2f;
+                noise.scrollSpeed = 0.9f;
+
+                ConfigureParticleRenderer(_flamethrowerSmokePs, smokeMat, stretched: false);
+            }
+
+            // 4. Crackling Sizzling Glowing Ember Sparks
+            var emberGo = new GameObject("PS_Flamethrower_Embers");
+            emberGo.transform.SetParent(_flamethrowerAimPivot, false);
+            _flamethrowerEmberPs = emberGo.AddComponent<ParticleSystem>();
+            _flamethrowerEmberPs.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            {
+                var m = _flamethrowerEmberPs.main;
+                m.loop = true;
+                m.playOnAwake = false;
+                m.simulationSpace = ParticleSystemSimulationSpace.World;
+                m.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.62f);
+                m.startSpeed = new ParticleSystem.MinMaxCurve(13.5f, 19.5f);
+                m.startSize = new ParticleSystem.MinMaxCurve(0.06f, 0.13f);
+                m.gravityModifier = 0.28f;
+                m.maxParticles = 96;
+
+                var em = _flamethrowerEmberPs.emission;
+                em.enabled = true;
+                em.rateOverTime = 40f;
+
+                var sh = _flamethrowerEmberPs.shape;
+                sh.enabled = true;
+                sh.shapeType = ParticleSystemShapeType.Cone;
+                sh.angle = 17f;
+                sh.radius = 0.08f;
+
+                var col = _flamethrowerEmberPs.colorOverLifetime;
+                col.enabled = true;
+                var g = new Gradient();
+                g.SetKeys(
+                    new[]
+                    {
+                        new GradientColorKey(new Color(1.00f, 0.98f, 0.72f), 0.00f),
+                        new GradientColorKey(new Color(1.00f, 0.58f, 0.08f), 0.50f),
+                        new GradientColorKey(new Color(0.92f, 0.18f, 0.02f), 1.00f)
+                    },
+                    new[]
+                    {
+                        new GradientAlphaKey(1.00f, 0.00f),
+                        new GradientAlphaKey(0.90f, 0.65f),
+                        new GradientAlphaKey(0.00f, 1.00f)
+                    });
+                col.color = new ParticleSystem.MinMaxGradient(g);
+
+                var noise = _flamethrowerEmberPs.noise;
+                noise.enabled = true;
+                noise.strength = 1.2f;
+                noise.frequency = 3.2f;
+
+                ConfigureParticleRenderer(_flamethrowerEmberPs, emberMat, stretched: true, velocityScale: 0.06f, lengthScale: 1.9f);
             }
         }
 
-        private void SpawnVfxPrimitive(
-            PrimitiveType type,
-            string objName,
-            Vector3 position,
-            Vector3 velocity,
-            Vector3 angularVelocity,
-            float gravityScale,
-            float lifetime,
-            Vector3 startScale,
-            Vector3 endScale,
-            Color color,
-            float emissionIntensity)
+        private void BuildTipFireLight()
         {
-            if (_cachedVfxShader == null)
+            var lightGo = new GameObject("Light_CigaretteFireGlow");
+            lightGo.transform.SetParent(_tipVfxRoot, false);
+            lightGo.transform.localPosition = Vector3.zero;
+            _tipFireLight = lightGo.AddComponent<Light>();
+            _tipFireLight.type = LightType.Point;
+            _tipFireLight.color = new Color(1.0f, 0.50f, 0.10f);
+            _tipFireLight.range = 2.6f;
+            _tipFireLight.intensity = 0.95f;
+            _tipFireLight.shadows = LightShadows.None;
+        }
+
+        private void OrientFlamethrowerPivot(Vector3 worldAimDir)
+        {
+            if (_flamethrowerAimPivot == null) return;
+            if (worldAimDir.sqrMagnitude > 0.0001f)
             {
-                _cachedVfxShader = Shader.Find("Universal Render Pipeline/Unlit")
-                                   ?? Shader.Find("Universal Render Pipeline/Lit")
-                                   ?? Shader.Find("Sprites/Default");
+                _flamethrowerAimPivot.rotation = Quaternion.LookRotation(worldAimDir.normalized, Vector3.up);
+            }
+        }
+
+        private void UpdateTipLightAndAim(float dt)
+        {
+            if (_isActivelyBlowing)
+            {
+                OrientFlamethrowerPivot(_lastAimDirection);
             }
 
-            var go = GameObject.CreatePrimitive(type);
-            go.name = objName;
-            var col = go.GetComponent<Collider>();
-            if (col != null) Destroy(col);
+            if (_tipFireLight == null) return;
 
-            go.transform.position = position;
-            go.transform.localScale = startScale;
+            _lightFlickerPhase += dt * (_isActivelyBlowing ? 28f : 11f);
+            float flicker = 0.85f
+                + Mathf.Sin(_lightFlickerPhase) * 0.12f
+                + Mathf.Sin(_lightFlickerPhase * 2.1f + 0.8f) * 0.08f;
 
-            var mat = new Material(_cachedVfxShader);
-            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
-            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
-            if (emissionIntensity > 0f && mat.HasProperty("_EmissionColor"))
+            float targetIntensity;
+            float targetRange;
+            if (_isActivelyBlowing)
             {
-                mat.EnableKeyword("_EMISSION");
-                mat.SetColor("_EmissionColor", color * emissionIntensity);
+                targetIntensity = 5.8f * flicker;
+                targetRange = 9.5f;
             }
-            go.GetComponent<Renderer>().sharedMaterial = mat;
+            else if (_attackLightFlash > 0.01f)
+            {
+                targetIntensity = Mathf.Lerp(0.95f, 4.4f, _attackLightFlash) * flicker;
+                targetRange = Mathf.Lerp(2.6f, 6.2f, _attackLightFlash);
+            }
+            else
+            {
+                targetIntensity = 0.95f * flicker;
+                targetRange = 2.6f;
+            }
 
-            var piece = go.AddComponent<GameplayVfxPiece>();
-            piece.ownedMaterial = mat;
-            piece.baseColor = color;
-            piece.velocity = velocity;
-            piece.angularVelocity = angularVelocity;
-            piece.gravityScale = gravityScale;
-            piece.lifetime = lifetime;
-            piece.startScale = startScale;
-            piece.endScale = endScale;
+            _tipFireLight.intensity = Mathf.Lerp(_tipFireLight.intensity, targetIntensity, 1f - Mathf.Exp(-18f * dt));
+            _tipFireLight.range = Mathf.Lerp(_tipFireLight.range, targetRange, 1f - Mathf.Exp(-14f * dt));
+        }
+
+        private void SetFlamethrowerEmission(bool active)
+        {
+            SetParticlePlaying(_flamethrowerAlphaPs, active);
+            SetParticlePlaying(_flamethrowerAdditivePs, active);
+            SetParticlePlaying(_flamethrowerSmokePs, active);
+            SetParticlePlaying(_flamethrowerEmberPs, active);
+        }
+
+        private static void SetParticlePlaying(ParticleSystem ps, bool active)
+        {
+            if (ps == null) return;
+            if (active)
+            {
+                if (!ps.isPlaying) ps.Play(false);
+            }
+            else
+            {
+                if (ps.isPlaying) ps.Stop(false, ParticleSystemStopBehavior.StopEmitting);
+            }
+        }
+
+        private static void ConfigureParticleRenderer(
+            ParticleSystem ps,
+            Material mat,
+            bool stretched,
+            float velocityScale = 0.05f,
+            float lengthScale = 1.6f)
+        {
+            var psr = ps.GetComponent<ParticleSystemRenderer>();
+            if (psr == null) return;
+            psr.sharedMaterial = mat;
+            psr.shadowCastingMode = ShadowCastingMode.Off;
+            psr.receiveShadows = false;
+            psr.alignment = ParticleSystemRenderSpace.View;
+            if (stretched)
+            {
+                psr.renderMode = ParticleSystemRenderMode.Stretch;
+                psr.velocityScale = velocityScale;
+                psr.lengthScale = lengthScale;
+            }
+            else
+            {
+                psr.renderMode = ParticleSystemRenderMode.Billboard;
+            }
         }
 
         private static Transform FindChildByName(Transform root, string targetName)

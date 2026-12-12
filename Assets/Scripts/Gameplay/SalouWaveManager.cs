@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
 
@@ -58,6 +59,11 @@ namespace Orcos4.Gameplay
 
         private Vector3[] _activeRoute;
         private PlaytestHUD _hud;
+        private SalouCoopManager _coop;
+        private int _nextEnemyNetId = 1;
+        private readonly Dictionary<int, EnemyAgent> _remoteEnemiesById = new Dictionary<int, EnemyAgent>();
+        private readonly HashSet<int> _seenRemoteIds = new HashSet<int>();
+        private readonly List<int> _staleRemoteIds = new List<int>();
 
         public MatchState State => _state;
         public int Gold => _gold;
@@ -73,8 +79,34 @@ namespace Orcos4.Gameplay
         private void Start()
         {
             _hud = FindAnyObjectByType<PlaytestHUD>();
+            BindCoopManager();
             ResolveRouteFromScene();
             StartFreshMatch();
+        }
+
+        private void OnDestroy()
+        {
+            if (_coop != null)
+            {
+                _coop.BuildHostWorldSnapshot = null;
+                _coop.OnRemoteWorldSnapshotReceived -= HandleRemoteWorldSnapshot;
+                _coop.OnRemoteEnemyHitReceived -= HandleRemoteEnemyHit;
+                _coop.OnRemoteStartWaveReceived -= HandleRemoteStartWave;
+                _coop.OnRemoteRestartMatchReceived -= HandleRemoteRestartMatch;
+            }
+        }
+
+        private void BindCoopManager()
+        {
+            if (_coop != null) return;
+            _coop = FindAnyObjectByType<SalouCoopManager>();
+            if (_coop == null) return;
+
+            _coop.BuildHostWorldSnapshot = BuildCoopWorldSnapshot;
+            _coop.OnRemoteWorldSnapshotReceived += HandleRemoteWorldSnapshot;
+            _coop.OnRemoteEnemyHitReceived += HandleRemoteEnemyHit;
+            _coop.OnRemoteStartWaveReceived += HandleRemoteStartWave;
+            _coop.OnRemoteRestartMatchReceived += HandleRemoteRestartMatch;
         }
 
         public void StartFreshMatch()
@@ -133,10 +165,28 @@ namespace Orcos4.Gameplay
 
         private void Update()
         {
+            if (_coop == null) BindCoopManager();
+            bool lobbyOpen = _coop != null && _coop.IsLobbyOpen;
+            bool isRemoteClient = _coop != null && _coop.IsRemoteClient;
+
             var kb = Keyboard.current;
-            if (kb != null && kb.gKey.wasPressedThisFrame && _state == MatchState.Prep)
+            if (!lobbyOpen && kb != null && kb.gKey.wasPressedThisFrame && _state == MatchState.Prep)
             {
-                LaunchNextWaveNow();
+                if (isRemoteClient)
+                {
+                    _coop.QueueStartWaveEvent();
+                }
+                else
+                {
+                    LaunchNextWaveNow();
+                }
+                return;
+            }
+
+            if (isRemoteClient)
+            {
+                // Host drives waves & enemy AI authoritatively; client mirrors snapshots smoothly!
+                CleanupNullEnemies();
                 return;
             }
 
@@ -281,6 +331,9 @@ namespace Orcos4.Gameplay
             var agent = obj.GetComponent<EnemyAgent>();
             if (agent != null)
             {
+                agent.netId = _nextEnemyNetId++;
+                agent.enemyTypeIndex = ResolveEnemyTypeIndex(prefab);
+                agent.isRemoteControlled = false;
                 float track = ((_spawnIndex++ % 3) - 1) * 0.78f;
                 agent.InitializeRoute(_activeRoute, this, track);
                 _activeEnemies.Add(agent);
@@ -400,6 +453,7 @@ namespace Orcos4.Gameplay
                 if (_activeEnemies[i] != null) Destroy(_activeEnemies[i].gameObject);
             }
             _activeEnemies.Clear();
+            _remoteEnemiesById.Clear();
 
             // Also clean up any stray EnemyAgents
             EnemyAgent[] stray = FindObjectsByType<EnemyAgent>();
@@ -485,6 +539,160 @@ namespace Orcos4.Gameplay
                     new Vector3(-10.5f,  1.80f, -43.2f)
                 };
             }
+        }
+
+        private int ResolveEnemyTypeIndex(GameObject prefab)
+        {
+            if (prefab == impRunnerPrefab) return 0;
+            if (prefab == puglinGoblinPrefab) return 1;
+            if (prefab == orcWarriorPrefab) return 2;
+            if (prefab == orcBrutePrefab) return 3;
+            return 2;
+        }
+
+        private GameObject GetEnemyPrefabByType(int typeIdx)
+        {
+            switch (typeIdx)
+            {
+                case 0: return impRunnerPrefab ?? orcWarriorPrefab;
+                case 1: return puglinGoblinPrefab ?? orcWarriorPrefab;
+                case 2: return orcWarriorPrefab ?? impRunnerPrefab;
+                case 3: return orcBrutePrefab ?? orcWarriorPrefab;
+                default: return orcWarriorPrefab ?? impRunnerPrefab;
+            }
+        }
+
+        private CoopWorldSnapshot BuildCoopWorldSnapshot()
+        {
+            CleanupNullEnemies();
+            var list = new List<CoopEnemySnapshot>(_activeEnemies.Count);
+            for (int i = 0; i < _activeEnemies.Count; i++)
+            {
+                var e = _activeEnemies[i];
+                if (e == null) continue;
+                Vector3 p = e.transform.position;
+                list.Add(new CoopEnemySnapshot
+                {
+                    id = e.netId,
+                    type = e.enemyTypeIndex,
+                    x = (float)Math.Round(p.x, 2),
+                    y = (float)Math.Round(p.y, 2),
+                    z = (float)Math.Round(p.z, 2),
+                    yaw = (float)Math.Round(e.transform.eulerAngles.y, 1),
+                    hp = (float)Math.Round(e.Health, 1),
+                    maxHp = (float)Math.Round(e.MaxHealth, 1),
+                    burning = e.IsBurning,
+                    slowed = e.IsSlowed,
+                    dead = e.IsDead
+                });
+            }
+
+            return new CoopWorldSnapshot
+            {
+                wave = _currentWave,
+                matchState = _state.ToString(),
+                riftHealth = _riftHealth,
+                gold = _gold,
+                prepTimer = (float)Math.Round(_prepTimer, 2),
+                totalKills = _totalKills,
+                enemiesLeftToSpawn = _enemiesLeftToSpawn,
+                enemies = list.ToArray(),
+                traps = Array.Empty<CoopTrapSnapshot>()
+            };
+        }
+
+        private void HandleRemoteWorldSnapshot(CoopWorldSnapshot snap)
+        {
+            if (snap == null) return;
+
+            _currentWave = Mathf.Max(1, snap.wave);
+            if (Enum.TryParse(snap.matchState, out MatchState parsed))
+            {
+                _state = parsed;
+            }
+            _riftHealth = snap.riftHealth;
+            _gold = snap.gold;
+            _prepTimer = snap.prepTimer;
+            _totalKills = snap.totalKills;
+            _enemiesLeftToSpawn = snap.enemiesLeftToSpawn;
+
+            _seenRemoteIds.Clear();
+            if (snap.enemies != null)
+            {
+                for (int i = 0; i < snap.enemies.Length; i++)
+                {
+                    CoopEnemySnapshot es = snap.enemies[i];
+                    if (es.id <= 0) continue;
+                    _seenRemoteIds.Add(es.id);
+
+                    if (!_remoteEnemiesById.TryGetValue(es.id, out EnemyAgent agent) || agent == null)
+                    {
+                        if (es.dead) continue;
+                        GameObject pf = GetEnemyPrefabByType(es.type);
+                        if (pf == null) continue;
+                        GameObject go = Instantiate(pf, new Vector3(es.x, es.y, es.z), Quaternion.Euler(0f, es.yaw, 0f));
+                        agent = go.GetComponent<EnemyAgent>();
+                        if (agent == null) continue;
+                        agent.netId = es.id;
+                        agent.enemyTypeIndex = es.type;
+                        agent.isRemoteControlled = true;
+                        _remoteEnemiesById[es.id] = agent;
+                        if (!_activeEnemies.Contains(agent)) _activeEnemies.Add(agent);
+                    }
+
+                    agent.ApplyRemoteSnapshot(new Vector3(es.x, es.y, es.z), es.yaw, es.hp, es.maxHp, es.burning, es.slowed, es.dead);
+                }
+            }
+
+            // Clean up enemies that were removed on the Host
+            _staleRemoteIds.Clear();
+            foreach (var kv in _remoteEnemiesById)
+            {
+                if (!_seenRemoteIds.Contains(kv.Key)) _staleRemoteIds.Add(kv.Key);
+            }
+            for (int i = 0; i < _staleRemoteIds.Count; i++)
+            {
+                int sid = _staleRemoteIds[i];
+                if (_remoteEnemiesById.TryGetValue(sid, out EnemyAgent stale) && stale != null)
+                {
+                    _activeEnemies.Remove(stale);
+                    Destroy(stale.gameObject);
+                }
+                _remoteEnemiesById.Remove(sid);
+            }
+        }
+
+        private void HandleRemoteEnemyHit(CoopHitEventPayload hit)
+        {
+            if (_coop != null && _coop.IsRemoteClient) return;
+            for (int i = 0; i < _activeEnemies.Count; i++)
+            {
+                var e = _activeEnemies[i];
+                if (e != null && !e.IsDead && e.netId == hit.enemyNetId)
+                {
+                    if (hit.damage > 0f)
+                    {
+                        e.TakeHit(hit.damage, new Vector3(hit.knockX, hit.knockY, hit.knockZ), hit.slowDur, hit.slowFactor);
+                    }
+                    if (hit.burnDps > 0f && hit.burnDur > 0f)
+                    {
+                        e.ApplyBurn(hit.burnDps, hit.burnDur);
+                    }
+                    break;
+                }
+            }
+        }
+
+        private void HandleRemoteStartWave()
+        {
+            if (_coop != null && _coop.IsRemoteClient) return;
+            LaunchNextWaveNow();
+        }
+
+        private void HandleRemoteRestartMatch()
+        {
+            if (_coop != null && _coop.IsRemoteClient) return;
+            RestartMatch();
         }
 
         private static Transform FindNamedTransform(Transform root, string targetName)

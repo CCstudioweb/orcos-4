@@ -1,0 +1,206 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.Build.Reporting;
+using UnityEngine;
+
+public static class SalouWebGLBuilder
+{
+    private const string OutputDir = @"C:\Users\javie\Desktop\Orcos 4\WebGLBuild\Orcos4";
+    private const string MainScene = "Assets/Scenes/PortDeSalou.unity";
+    private const string WarmupPrefabPath = "Assets/Resources/WebGLShaderWarmup.prefab";
+
+    [MenuItem("Orcos 4/Prepare WebGL Shaders & Texture Overrides")]
+    public static void PrepareWebGLAssetsOnly()
+    {
+        EnsureWebGLShaderWarmupPrefab();
+        ApplyWebGLTextureOverrides();
+        ConfigureWebGLPlayerSettings();
+        AssetDatabase.SaveAssets();
+        Debug.Log("[SalouWebGLBuilder] Prepared WebGL shader warmup prefab, compressed texture overrides & player settings.");
+    }
+
+    [MenuItem("Orcos 4/Build WebGL Prototype for CC Studio")]
+    public static void BuildWebGLForCCStudio()
+    {
+        Debug.Log("[SalouWebGLBuilder] Starting WebGL prototype build for https://www.ccstudioweb.es/orcos4/ ...");
+
+        EnsureWebGLShaderWarmupPrefab();
+        ApplyWebGLTextureOverrides();
+        ConfigureWebGLPlayerSettings();
+        AssetDatabase.SaveAssets();
+
+        if (!Directory.Exists(OutputDir))
+        {
+            Directory.CreateDirectory(OutputDir);
+        }
+
+        // Only include PortDeSalou.unity so the WebGL bundle stays lean and focused
+        EditorBuildSettings.scenes = new[]
+        {
+            new EditorBuildSettingsScene(MainScene, true)
+        };
+
+        var buildOptions = new BuildPlayerOptions
+        {
+            scenes = new[] { MainScene },
+            locationPathName = OutputDir,
+            target = BuildTarget.WebGL,
+            options = BuildOptions.None
+        };
+
+        BuildReport report = BuildPipeline.BuildPlayer(buildOptions);
+        BuildSummary summary = report.summary;
+
+        if (summary.result == BuildResult.Succeeded)
+        {
+            double totalMb = summary.totalSize / (1024.0 * 1024.0);
+            Debug.Log($"[SalouWebGLBuilder] WebGL build SUCCEEDED in {summary.totalTime.TotalSeconds:F1}s! Output: {OutputDir} ({totalMb:F1} MB)");
+        }
+        else
+        {
+            Debug.LogError($"[SalouWebGLBuilder] WebGL build FAILED: {summary.result} (errors={summary.totalErrors}, warnings={summary.totalWarnings})");
+        }
+    }
+
+    private static void ConfigureWebGLPlayerSettings()
+    {
+        PlayerSettings.companyName = "CC Studio";
+        PlayerSettings.productName = "Orcs Must Die in Salou";
+        PlayerSettings.runInBackground = true;
+
+        PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Gzip;
+        PlayerSettings.WebGL.decompressionFallback = true;
+        PlayerSettings.WebGL.dataCaching = true;
+        PlayerSettings.WebGL.exceptionSupport = WebGLExceptionSupport.ExplicitlyThrownExceptionsOnly;
+        PlayerSettings.WebGL.linkerTarget = WebGLLinkerTarget.Wasm;
+        PlayerSettings.WebGL.powerPreference = WebGLPowerPreference.HighPerformance;
+        PlayerSettings.WebGL.nameFilesAsHashes = false;
+        PlayerSettings.WebGL.debugSymbolMode = WebGLDebugSymbolMode.Off;
+        PlayerSettings.WebGL.showDiagnostics = false;
+    }
+
+    private static void EnsureWebGLShaderWarmupPrefab()
+    {
+        if (!AssetDatabase.IsValidFolder("Assets/Resources"))
+        {
+            AssetDatabase.CreateFolder("Assets", "Resources");
+        }
+        if (!AssetDatabase.IsValidFolder("Assets/Resources/WebGLWarmupMats"))
+        {
+            AssetDatabase.CreateFolder("Assets/Resources", "WebGLWarmupMats");
+        }
+
+        string[] requiredShaders =
+        {
+            "Universal Render Pipeline/Lit",
+            "Universal Render Pipeline/Unlit",
+            "Universal Render Pipeline/Particles/Unlit",
+            "Sprites/Default",
+            "Orcos4/SalouCartoonWater",
+            "Skybox/Procedural"
+        };
+
+        var root = new GameObject("WebGLShaderWarmup");
+        var mats = new List<Material>();
+
+        for (int i = 0; i < requiredShaders.Length; i++)
+        {
+            var sh = Shader.Find(requiredShaders[i]);
+            if (sh == null) continue;
+            string safeName = requiredShaders[i].Replace("/", "_").Replace(" ", "");
+            string matPath = $"Assets/Resources/WebGLWarmupMats/M_Warmup_{safeName}.mat";
+            var mat = AssetDatabase.LoadAssetAtPath<Material>(matPath);
+            if (mat == null)
+            {
+                mat = new Material(sh);
+                AssetDatabase.CreateAsset(mat, matPath);
+            }
+            else
+            {
+                mat.shader = sh;
+                EditorUtility.SetDirty(mat);
+            }
+            mats.Add(mat);
+        }
+
+        var quad = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        quad.name = "ShaderHolder";
+        quad.transform.SetParent(root.transform, false);
+        quad.transform.localScale = Vector3.one * 0.01f;
+        quad.GetComponent<Renderer>().sharedMaterials = mats.ToArray();
+
+        if (AssetDatabase.LoadAssetAtPath<GameObject>(WarmupPrefabPath) != null)
+        {
+            AssetDatabase.DeleteAsset(WarmupPrefabPath);
+        }
+        PrefabUtility.SaveAsPrefabAsset(root, WarmupPrefabPath);
+        UnityEngine.Object.DestroyImmediate(root);
+    }
+
+    private static void ApplyWebGLTextureOverrides()
+    {
+        string[] guids = AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets" });
+        int updated = 0;
+
+        for (int i = 0; i < guids.Length; i++)
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guids[i]);
+            if (string.IsNullOrEmpty(path) || path.StartsWith("Assets/Editor/")) continue;
+
+            var ti = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (ti == null) continue;
+
+            int targetMaxSize = 1024;
+            int quality = 65;
+
+            if (path.Contains("RealOrtho_4K"))
+            {
+                targetMaxSize = 2048;
+                quality = 72;
+            }
+            else if (path.Contains("Tex_Skin_") || path.Contains("HotelPlanas_RealFacade") ||
+                     path.Contains("JetSkiToursSign") || path.Contains("PortCapitania") ||
+                     path.Contains("GasolineraNautica") || path.Contains("GiantCigarette"))
+            {
+                targetMaxSize = 1024;
+                quality = 75;
+            }
+            else if (path.Contains("SalouSurroundings") || path.Contains("SalouPortraits") ||
+                     path.Contains("_Normal") || path.Contains("_Occlusion"))
+            {
+                targetMaxSize = 512;
+                quality = 60;
+            }
+            else if (path.Contains("Resources/VFX") || path.Contains("Textures/VFX"))
+            {
+                targetMaxSize = 512;
+                quality = 80;
+            }
+
+            TextureImporterPlatformSettings web = ti.GetPlatformTextureSettings("WebGL");
+            bool isNormal = ti.textureType == TextureImporterType.NormalMap;
+            bool desiredCrunch = !isNormal; // Keep Normal Maps crisp DXT5nm without crunch blockiness
+
+            if (!web.overridden ||
+                web.maxTextureSize != targetMaxSize ||
+                web.textureCompression != TextureImporterCompression.Compressed ||
+                web.crunchedCompression != desiredCrunch ||
+                web.compressionQuality != quality)
+            {
+                web.name = "WebGL";
+                web.overridden = true;
+                web.maxTextureSize = targetMaxSize;
+                web.textureCompression = TextureImporterCompression.Compressed;
+                web.crunchedCompression = desiredCrunch;
+                web.compressionQuality = quality;
+                ti.SetPlatformTextureSettings(web);
+                ti.SaveAndReimport();
+                updated++;
+            }
+        }
+
+        Debug.Log($"[SalouWebGLBuilder] Configured WebGL compressed texture overrides on {updated} textures (total scanned: {guids.Length}).");
+    }
+}
