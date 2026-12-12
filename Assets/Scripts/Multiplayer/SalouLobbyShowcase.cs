@@ -66,6 +66,7 @@ namespace Orcos4.Multiplayer
                 a.updateMode=AnimatorUpdateMode.UnscaledTime;
                 a.applyRootMotion=false;
             }
+            _stage.AddComponent<SalouFooting>().Follow(_model, true);
             var key = new GameObject("Luz de retrato");
             key.transform.SetParent(_stage.transform,false);
             key.transform.position=_point+new Vector3(-1.02f,2.19f,1.23f);

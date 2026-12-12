@@ -41,7 +41,7 @@ namespace Orcos4.Characters
         public float jumpStretchAmount = 0.06f;
 
         [Header("Harbor Safety")]
-        public float waterRescueY = -0.35f;
+        public float waterRescueY = .08f;
 
         [Header("Control")]
         public bool isLocallyControlled = false;
@@ -429,7 +429,7 @@ namespace Orcos4.Characters
             if (grounded)
             {
                 _coyoteTimer = coyoteTime;
-                if (transform.position.y > 0.65f)
+                if (transform.position.y > 1.33f && transform.position.y < 1.95f)
                 {
                     _lastSafeGroundPos = transform.position;
                     _hasSafeGround = true;
@@ -557,7 +557,7 @@ namespace Orcos4.Characters
             }
 
             // Rescue hero to the NEAREST DRY LAND point if they fall into the Mediterranean Sea!
-            if (transform.position.y < waterRescueY)
+            if (transform.position.y <= Mathf.Max(.08f, waterRescueY) && _velocity.y <= 0f)
             {
                 Vector3 waterPos = transform.position;
                 Vector3 rescuePos = FindNearestDryLandPosition(waterPos);
@@ -565,6 +565,10 @@ namespace Orcos4.Characters
 
                 _cc.enabled = false;
                 transform.position = rescuePos;
+                _lastSafeGroundPos = rescuePos;
+                var footing = FindAnyObjectByType<HeroSquadSwitcher>()?.GetComponent<SalouFooting>();
+                if (footing) footing.Splash();
+                _wasGrounded = true;
                 _velocity = Vector3.zero;
                 _lastHorizontalMove = Vector3.zero;
                 _prevHorizontalVelocity = Vector3.zero;
@@ -712,67 +716,55 @@ namespace Orcos4.Characters
             _visualRoot.localScale = Vector3.Scale(_visualBaseScale, squashFactors);
         }
 
+        // The sea has a solid collider at y = 0. Search the actual quay mesh, not
+        // just the highest object under a ray (a mooring post can be above the water).
         private Vector3 FindNearestDryLandPosition(Vector3 waterPos)
         {
-            float[] radii = { 2.5f, 4.5f, 7.0f, 10.5f, 15.0f, 21.0f, 29.0f, 38.0f };
-            const int angleSteps = 16;
+            var quay = GameObject.Find("Port_De_Salou_Land_And_Quay")?.GetComponent<Collider>();
+            float margin = _cc.radius + .32f;
+            Vector3 best = _hasSafeGround ? _lastSafeGroundPos + Vector3.up * .05f : new Vector3(24.5f, 1.55f, -55f);
+            if (!quay) return best;
 
-            for (int rIdx = 0; rIdx < radii.Length; rIdx++)
+            float top = quay.bounds.max.y + .2f;
+            bool IsQuay(Vector3 p) => quay.Raycast(new Ray(new Vector3(p.x, top, p.z), Vector3.down), out var h, .55f)
+                && h.normal.y > .83f;
+            bool Fits(Vector3 p, out Vector3 standing)
             {
-                float radius = radii[rIdx];
-                bool foundInRing = false;
-                float bestSq = float.MaxValue;
-                Vector3 bestPt = Vector3.zero;
-
-                for (int a = 0; a < angleSteps; a++)
-                {
-                    float rad = (a / (float)angleSteps) * Mathf.PI * 2f;
-                    Vector3 probe = new Vector3(
-                        waterPos.x + Mathf.Cos(rad) * radius,
-                        14.0f,
-                        waterPos.z + Mathf.Sin(rad) * radius);
-
-                    if (!Physics.Raycast(probe, Vector3.down, out RaycastHit hit, 20f, ~0, QueryTriggerInteraction.Ignore))
-                        continue;
-
-                    if (hit.normal.y < 0.80f) continue;
-                    if (hit.point.y < 1.05f || hit.point.y > 4.2f) continue;
-                    if (hit.collider == null || hit.collider.transform.IsChildOf(transform)) continue;
-
-                    string colName = hit.collider.name;
-                    if (colName.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        colName.IndexOf("Sea", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        colName.IndexOf("Boat", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        colName.IndexOf("Yacht", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        colName.IndexOf("JetSki", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        colName.IndexOf("Fence", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        colName.IndexOf("Boundary", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        colName.IndexOf("Enemy", System.StringComparison.OrdinalIgnoreCase) >= 0)
-                        continue;
-
-                    // Confirm clear standing space for the hero capsule
-                    Vector3 footPos = hit.point + Vector3.up * 0.25f;
-                    Vector3 capBot = footPos + Vector3.up * 0.45f;
-                    Vector3 capTop = footPos + Vector3.up * 1.45f;
-                    if (Physics.CheckCapsule(capBot, capTop, 0.34f, ~0, QueryTriggerInteraction.Ignore))
-                        continue;
-
-                    float dSq = (hit.point - waterPos).sqrMagnitude;
-                    if (dSq < bestSq)
-                    {
-                        bestSq = dSq;
-                        bestPt = footPos;
-                        foundInRing = true;
-                    }
-                }
-
-                if (foundInRing)
-                {
-                    return bestPt;
-                }
+                standing = default;
+                if (!IsQuay(p) || !IsQuay(p + Vector3.right * margin) || !IsQuay(p - Vector3.right * margin)
+                    || !IsQuay(p + Vector3.forward * margin) || !IsQuay(p - Vector3.forward * margin)) return false;
+                p.y = top + .43f;
+                if (!Physics.Raycast(p, Vector3.down, out var surface, 1.1f, ~0, QueryTriggerInteraction.Ignore)
+                    || surface.normal.y < .82f || surface.point.y < top - .38f || surface.point.y > top + .3f) return false;
+                standing = surface.point + Vector3.up * .045f;
+                float r = _cc.radius + .04f;
+                return !Physics.CheckCapsule(standing + Vector3.up * (r + .055f),
+                    standing + Vector3.up * (_cc.height - r), r, ~0, QueryTriggerInteraction.Ignore);
             }
 
-            return _hasSafeGround ? _lastSafeGroundPos + Vector3.up * 0.45f : new Vector3(14f, 2.0f, -58f);
+            // Refinement along each valid direction keeps near-edge falls local.
+            float previous = 0f, distance = float.PositiveInfinity;
+            const int directions = 32;
+            for (float ring = 1f; ring <= 145f; ring += Mathf.Clamp(ring * .24f, .8f, 5f))
+            {
+                for (int i = 0; i < directions; i++)
+                {
+                    float angle = 2f * Mathf.PI * i / directions;
+                    var dir = new Vector3(Mathf.Cos(angle), 0f, Mathf.Sin(angle));
+                    if (!Fits(waterPos + dir * ring, out var candidate)) continue;
+                    float low = previous, high = ring;
+                    for (int step = 0; step < 5; step++)
+                    {
+                        float mid = (low + high) * .5f;
+                        if (Fits(waterPos + dir * mid, out var closer)) { candidate = closer; high = mid; }
+                        else low = mid;
+                    }
+                    if (high < distance) { best = candidate; distance = high; }
+                }
+                if (!float.IsPositiveInfinity(distance)) return best;
+                previous = ring;
+            }
+            return best;
         }
 
         private static Vector2 ReadMoveInput(Keyboard kb)

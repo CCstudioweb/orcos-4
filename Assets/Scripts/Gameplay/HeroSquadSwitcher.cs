@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Orcos4.Characters;
 using Orcos4.Multiplayer;
 using UnityEngine;
@@ -51,6 +51,7 @@ namespace Orcos4.Gameplay
 
         private SalouCoopManager _coop;
         private SalouWaveManager _wave;
+        private SalouFooting _footing;
 
         private void Start()
         {
@@ -165,6 +166,8 @@ namespace Orcos4.Gameplay
             _activeLocomotion.heroName = entry.displayName;
             if (entry.heightMeters > 0.5f) _activeLocomotion.realHeightMeters = entry.heightMeters;
             _activeLocomotion.isLocallyControlled = true;
+            if (!_footing) _footing = gameObject.AddComponent<SalouFooting>();
+            _footing.Follow(_activeHeroObject.transform);
 
             var sockets = _activeHeroObject.GetComponent<WeaponSocketManager>();
             if (sockets == null) sockets = _activeHeroObject.AddComponent<WeaponSocketManager>();
