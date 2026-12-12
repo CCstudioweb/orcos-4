@@ -5,8 +5,10 @@ namespace Orcos4.Gameplay
 {
     /// <summary>
     /// Stylized War Mage Arcane Staff:
-    /// - LMB: Rapid glowing arcane energy bolts fired straight toward the screen-center crosshair aim point.
-    /// - RMB: Charged AoE Arcane-Frost Blast at the crosshair aim point that damages, slows, and launches enemies skyward!
+    /// - LMB: Rapid glowing arcane energy bolts synchronized to a crisp 3-phase cast thrust & recoil
+    ///   so bolts visibly launch from the crystal tip at cast apex (~0.08s wind-up).
+    /// - RMB: Charged AoE Arcane-Frost Nova Blast synchronized to a high-channel raise & forward cast thrust
+    ///   that damages, slows, and launches enemies skyward!
     /// </summary>
     public class MagicWeapon : WeaponBase
     {
@@ -14,6 +16,8 @@ namespace Orcos4.Gameplay
         public float boltSpeed = 38f;
         public float boltDamage = 24f;
         public float boltKnockback = 7.2f;
+        public float boltAnimDuration = 0.24f;
+        [Range(0.04f, 0.14f)] public float boltCastWindupSeconds = 0.08f;
 
         [Header("Secondary: AoE Arcane-Frost Blast")]
         public float blastMaxRange = 24f;
@@ -23,9 +27,24 @@ namespace Orcos4.Gameplay
         public float blastUpwardLaunch = 11.2f;
         public float frostSlowDuration = 3.5f;
         public float frostSlowMultiplier = 0.42f;
+        public float blastAnimDuration = 0.44f;
+        [Range(0.08f, 0.22f)] public float blastCastWindupSeconds = 0.14f;
 
         [Header("Sockets")]
         public Transform muzzleSocket;
+
+        // Pending synchronized cast state (launches bolt / nova at exact visual staff apex)
+        private bool _pendingBoltActive;
+        private float _pendingBoltTimer;
+        private Transform _pendingBoltOwner;
+        private ThirdPersonOrbitCamera _pendingBoltOrbitCam;
+        private Vector3 _pendingBoltAimPoint;
+
+        private bool _pendingBlastActive;
+        private float _pendingBlastTimer;
+        private Transform _pendingBlastOwner;
+        private ThirdPersonOrbitCamera _pendingBlastOrbitCam;
+        private Vector3 _pendingBlastAimPoint;
 
         private void Awake()
         {
@@ -38,8 +57,25 @@ namespace Orcos4.Gameplay
 
             if (muzzleSocket == null)
             {
-                muzzleSocket = transform.Find("MuzzleSocket");
+                muzzleSocket = FindChildByName(transform, "MuzzleSocket");
             }
+        }
+
+        private void OnDisable()
+        {
+            CancelPendingCasts();
+            CancelProceduralMotion();
+        }
+
+        private void CancelPendingCasts()
+        {
+            _pendingBoltActive = false;
+            _pendingBoltOwner = null;
+            _pendingBoltOrbitCam = null;
+
+            _pendingBlastActive = false;
+            _pendingBlastOwner = null;
+            _pendingBlastOrbitCam = null;
         }
 
         private Vector3 GetMuzzlePosition(Transform owner)
@@ -48,12 +84,84 @@ namespace Orcos4.Gameplay
             return transform.position + transform.up * 1.05f;
         }
 
+        protected override void Update()
+        {
+            base.Update();
+
+            float dt = Time.deltaTime;
+            if (dt <= 0f) return;
+
+            if (_pendingBoltActive)
+            {
+                _pendingBoltTimer -= dt;
+                if (_pendingBoltTimer <= 0f)
+                {
+                    _pendingBoltActive = false;
+                    Transform owner = _pendingBoltOwner;
+                    ThirdPersonOrbitCamera cam = _pendingBoltOrbitCam;
+                    Vector3 fallbackAim = _pendingBoltAimPoint;
+                    _pendingBoltOwner = null;
+                    _pendingBoltOrbitCam = null;
+                    FireScheduledBolt(owner, fallbackAim, cam);
+                }
+            }
+
+            if (_pendingBlastActive)
+            {
+                _pendingBlastTimer -= dt;
+                if (_pendingBlastTimer <= 0f)
+                {
+                    _pendingBlastActive = false;
+                    Transform owner = _pendingBlastOwner;
+                    ThirdPersonOrbitCamera cam = _pendingBlastOrbitCam;
+                    Vector3 fallbackAim = _pendingBlastAimPoint;
+                    _pendingBlastOwner = null;
+                    _pendingBlastOrbitCam = null;
+                    ReleaseScheduledFrostBlast(owner, fallbackAim, cam);
+                }
+            }
+        }
+
         protected override void OnPrimaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
         {
             if (owner == null) return;
 
+            _pendingBlastActive = false;
+            _pendingBlastOwner = null;
+            _pendingBlastOrbitCam = null;
+
+            float animDuration = Mathf.Max(0.18f, boltAnimDuration);
+            float castDelay = Mathf.Clamp(boltCastWindupSeconds, 0.04f, animDuration * 0.48f);
+            float windupEnd = Mathf.Clamp(castDelay / animDuration, 0.20f, 0.45f);
+            float strikeEnd = Mathf.Clamp(windupEnd + 0.25f, windupEnd + 0.14f, 0.78f);
+
+            // Crisp 3-phase arcane bolt cast: brief charge pullback -> snappy forward thrust -> arcane recoil kick
+            PlayProceduralThreePhase(
+                windupPos: new Vector3(0.02f, -0.09f, -0.08f),
+                windupEuler: new Vector3(-16f, 6f, -5f),
+                strikePos: new Vector3(0f, 0.18f, 0.22f),
+                strikeEuler: new Vector3(28f, -4f, 4f),
+                followThroughPos: new Vector3(0f, 0.06f, -0.10f),
+                followThroughEuler: new Vector3(-18f, 0f, 0f),
+                duration: animDuration,
+                windupEnd: windupEnd,
+                strikeEnd: strikeEnd);
+
+            _pendingBoltActive = true;
+            _pendingBoltTimer = castDelay;
+            _pendingBoltOwner = owner;
+            _pendingBoltOrbitCam = orbitCam;
+            _pendingBoltAimPoint = aimPoint;
+        }
+
+        private void FireScheduledBolt(Transform owner, Vector3 fallbackAimPoint, ThirdPersonOrbitCamera orbitCam)
+        {
+            if (owner == null) return;
+
             Vector3 spawnPos = GetMuzzlePosition(owner);
-            Vector3 shotDir = aimPoint - spawnPos;
+            Vector3 liveAim = orbitCam != null ? orbitCam.GetAimPoint(80f, owner) : fallbackAimPoint;
+
+            Vector3 shotDir = liveAim - spawnPos;
             if (shotDir.sqrMagnitude < 0.01f) shotDir = owner.forward;
             shotDir.Normalize();
 
@@ -65,22 +173,59 @@ namespace Orcos4.Gameplay
             bolt.knockback = boltKnockback;
             bolt.Initialize(owner, shotDir);
 
-            // Crisp staff recoil + muzzle spark
-            PlayProceduralSwing(new Vector3(0f, 0.05f, -0.14f), new Vector3(-24f, 0f, 0f), 0.16f, false);
-            GameplayVfx.SpawnImpactBurst(spawnPos, new Color(0.25f, 0.94f, 1.0f), new Color(1.0f, 0.85f, 0.30f), 5, 4.0f);
+            // Crisp crystal tip flash synchronized to projectile release
+            GameplayVfx.SpawnImpactBurst(spawnPos, new Color(0.25f, 0.94f, 1.0f), new Color(1.0f, 0.85f, 0.30f), 6, 4.4f);
 
-            if (orbitCam != null) orbitCam.AddShake(0.07f);
+            if (orbitCam != null) orbitCam.AddShake(0.08f);
         }
 
         protected override void OnSecondaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
         {
             if (owner == null) return;
 
+            CancelPendingCasts();
+
+            float animDuration = Mathf.Max(0.32f, blastAnimDuration);
+            float castDelay = Mathf.Clamp(blastCastWindupSeconds, 0.08f, animDuration * 0.48f);
+            float windupEnd = Mathf.Clamp(castDelay / animDuration, 0.22f, 0.45f);
+            float strikeEnd = Mathf.Clamp(windupEnd + 0.26f, windupEnd + 0.14f, 0.78f);
+
+            // High arcane raise -> decisive forward thrust/slam -> controlled recoil settle
+            PlayProceduralThreePhase(
+                windupPos: new Vector3(0.06f, 0.24f, -0.14f),
+                windupEuler: new Vector3(-46f, 14f, -10f),
+                strikePos: new Vector3(-0.02f, 0.34f, 0.30f),
+                strikeEuler: new Vector3(44f, -10f, 8f),
+                followThroughPos: new Vector3(0f, 0.14f, 0.08f),
+                followThroughEuler: new Vector3(20f, -4f, 4f),
+                duration: animDuration,
+                windupEnd: windupEnd,
+                strikeEnd: strikeEnd);
+
+            // Subtle charge spark at the raised crystal tip during wind-up
+            Color frost = new Color(0.32f, 0.92f, 1.0f);
+            Color arcaneGold = new Color(0.85f, 0.68f, 1.0f);
+            GameplayVfx.SpawnImpactBurst(GetMuzzlePosition(owner), frost, arcaneGold, 5, 3.8f);
+            if (orbitCam != null) orbitCam.AddShake(0.06f);
+
+            _pendingBlastActive = true;
+            _pendingBlastTimer = castDelay;
+            _pendingBlastOwner = owner;
+            _pendingBlastOrbitCam = orbitCam;
+            _pendingBlastAimPoint = aimPoint;
+        }
+
+        private void ReleaseScheduledFrostBlast(Transform owner, Vector3 fallbackAimPoint, ThirdPersonOrbitCamera orbitCam)
+        {
+            if (owner == null) return;
+
             Vector3 muzzle = GetMuzzlePosition(owner);
-            Vector3 toAim = aimPoint - owner.position;
+            Vector3 liveAim = orbitCam != null ? orbitCam.GetAimPoint(80f, owner) : fallbackAimPoint;
+
+            Vector3 toAim = liveAim - owner.position;
             Vector3 blastCenter = toAim.magnitude > blastMaxRange
                 ? owner.position + toAim.normalized * blastMaxRange
-                : aimPoint;
+                : liveAim;
 
             // Snap blast center down to pier/ground surface if aimed slightly in mid-air
             if (Physics.Raycast(blastCenter + Vector3.up * 3.0f, Vector3.down, out RaycastHit groundHit, 10.0f, ~0, QueryTriggerInteraction.Ignore))
@@ -91,13 +236,17 @@ namespace Orcos4.Gameplay
                 }
             }
 
-            PlayProceduralSwing(new Vector3(0f, 0.24f, 0.16f), new Vector3(-42f, 0f, 0f), 0.34f, false);
-
             Color frost = new Color(0.32f, 0.92f, 1.0f);
             Color arcaneGold = new Color(0.85f, 0.68f, 1.0f);
 
-            // Muzzle cast flash + dramatic AoE ring at target point
-            GameplayVfx.SpawnImpactBurst(muzzle, frost, arcaneGold, 8, 5.0f);
+            Vector3 waveDir = blastCenter - owner.position;
+            waveDir.y = 0f;
+            if (waveDir.sqrMagnitude < 0.01f) waveDir = owner.forward;
+            waveDir.Normalize();
+
+            // Muzzle discharge flash + arcane cast wave + dramatic AoE frost ring at target point
+            GameplayVfx.SpawnImpactBurst(muzzle, frost, arcaneGold, 9, 5.5f);
+            GameplayVfx.SpawnSlashArc(muzzle, waveDir, 2.4f, 100f, frost, reverseSweep: false);
             GameplayVfx.SpawnAoERing(blastCenter, blastRadius, frost, arcaneGold, 0.48f);
 
             Collider[] cols = Physics.OverlapSphere(blastCenter + Vector3.up * 0.8f, blastRadius, ~0, QueryTriggerInteraction.Ignore);
@@ -126,6 +275,19 @@ namespace Orcos4.Gameplay
             {
                 orbitCam.AddShake(hitEnemies.Count > 0 ? 0.44f : 0.22f);
             }
+        }
+
+        private static Transform FindChildByName(Transform root, string targetName)
+        {
+            if (root == null) return null;
+            for (int i = 0; i < root.childCount; i++)
+            {
+                Transform child = root.GetChild(i);
+                if (child.name == targetName) return child;
+                Transform nested = FindChildByName(child, targetName);
+                if (nested != null) return nested;
+            }
+            return null;
         }
     }
 }

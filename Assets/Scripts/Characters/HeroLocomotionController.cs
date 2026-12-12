@@ -31,6 +31,14 @@ namespace Orcos4.Characters
         public float dashDuration = 0.18f;
         public float dashCooldown = 1.15f;
 
+        [Header("Visual Juice (Feet-Safe, Visual Root Only)")]
+        public float maxAccelPitchDegrees = 5.5f;
+        public float maxTurnBankDegrees = 7.0f;
+        public float dashLeanDegrees = 9.5f;
+        public float leanResponseSpeed = 11.5f;
+        public float landingSquashMax = 0.10f;
+        public float jumpStretchAmount = 0.06f;
+
         [Header("Harbor Safety")]
         public float waterRescueY = -0.35f;
 
@@ -39,8 +47,10 @@ namespace Orcos4.Characters
 
         private CharacterController _cc;
         private Animator _animator;
+        private SalouCoopManager _coop;
         private Vector3 _velocity;
         private Vector3 _lastHorizontalMove;
+        private Vector3 _prevHorizontalVelocity;
         private Vector3 _lastSafeGroundPos;
         private bool _hasSafeGround;
 
@@ -53,6 +63,25 @@ namespace Orcos4.Characters
         private float _aimOverrideTimer;
         private Vector3 _aimOverrideDir;
 
+        // Visual-only juice state applied exclusively to the child rig root in LateUpdate
+        // (never tilts CharacterController and keeps visual root localPosition pinned at feet Y=0)
+        private Transform _visualRoot;
+        private Quaternion _visualBaseRot = Quaternion.identity;
+        private Vector3 _visualBaseScale = Vector3.one;
+        private Vector3 _visualUpMask = Vector3.up;
+        private bool _visualRootReady;
+        private float _currentVisualPitch;
+        private float _currentVisualRoll;
+        private float _targetVisualPitch;
+        private float _targetVisualRoll;
+        private float _squashOffset;
+        private float _squashVelocity;
+        private bool _wasGrounded = true;
+        private float _airborneDuration;
+        private float _minAirborneVerticalVel;
+        private float _prevYawDegrees;
+        private bool _hasPrevYaw;
+
         // Instance-level Animator hashes & availability flags (avoids static field warnings & missing-param spam)
         private int _speedHash;
         private int _isGroundedHash;
@@ -64,6 +93,9 @@ namespace Orcos4.Characters
         private int _triggerThrustHash;
         private int _triggerRangedHash;
         private int _isChannelingHash;
+        private int _attackMeleeStateHash;
+        private int _attackThrustStateHash;
+        private int _attackRangedStateHash;
         private bool _hasSpeedParam;
         private bool _hasGroundedParam;
         private bool _hasVerticalVelParam;
@@ -76,6 +108,7 @@ namespace Orcos4.Characters
         private bool _hasChannelingParam;
         private float _smoothedAnimSpeed;
         private int _overrideNextThrustAsMeleeFrame = -1;
+        private int _overrideNextMeleeAsThrustFrame = -1;
 
         // Virtual touch input state (fed each frame by MobileTouchControls when active)
         private Vector2 _virtualMoveInput;
@@ -116,8 +149,61 @@ namespace Orcos4.Characters
             _cc = GetComponent<CharacterController>();
             _animator = GetComponentInChildren<Animator>();
             CacheAnimatorParameters();
+            ResolveVisualRoot();
             _lastSafeGroundPos = transform.position;
             _hasSafeGround = true;
+            _prevYawDegrees = transform.eulerAngles.y;
+            _hasPrevYaw = true;
+        }
+
+        private void ResolveVisualRoot()
+        {
+            _visualRoot = null;
+            _visualRootReady = false;
+
+            // Prefer the direct child of this hero that owns the SkinnedMeshRenderer skeleton root
+            // (e.g. "<HeroId>_Rig" at localPosition = (0,0,0), exact feet pivot).
+            var smr = GetComponentInChildren<SkinnedMeshRenderer>();
+            if (smr != null && smr.rootBone != null)
+            {
+                Transform cursor = smr.rootBone;
+                while (cursor != null && cursor.parent != transform)
+                {
+                    cursor = cursor.parent;
+                }
+                if (cursor != null && cursor != transform)
+                {
+                    _visualRoot = cursor;
+                }
+            }
+
+            if (_visualRoot == null)
+            {
+                for (int i = 0; i < transform.childCount; i++)
+                {
+                    Transform child = transform.GetChild(i);
+                    string n = child.name;
+                    if (n.EndsWith("_Rig") || n.Contains("Rig") || n.Contains("Armature"))
+                    {
+                        _visualRoot = child;
+                        break;
+                    }
+                }
+            }
+
+            if (_visualRoot != null && _visualRoot != transform)
+            {
+                _visualBaseRot = _visualRoot.localRotation;
+                _visualBaseScale = _visualRoot.localScale;
+                // Compute which local axis of the rig corresponds to Hero +Y so squash/stretch
+                // always compresses strictly vertically even on Blender-baked 90deg rigs.
+                Vector3 upInRigLocal = Quaternion.Inverse(_visualBaseRot) * Vector3.up;
+                _visualUpMask = new Vector3(
+                    Mathf.Abs(upInRigLocal.x),
+                    Mathf.Abs(upInRigLocal.y),
+                    Mathf.Abs(upInRigLocal.z));
+                _visualRootReady = true;
+            }
         }
 
         private void CacheAnimatorParameters()
@@ -132,6 +218,9 @@ namespace Orcos4.Characters
             _triggerThrustHash = Animator.StringToHash("TriggerThrust");
             _triggerRangedHash = Animator.StringToHash("TriggerRanged");
             _isChannelingHash = Animator.StringToHash("IsChanneling");
+            _attackMeleeStateHash = Animator.StringToHash("Attack_Melee");
+            _attackThrustStateHash = Animator.StringToHash("Attack_Thrust");
+            _attackRangedStateHash = Animator.StringToHash("Attack_Ranged");
 
             _hasSpeedParam = false;
             _hasGroundedParam = false;
@@ -178,6 +267,17 @@ namespace Orcos4.Characters
         public void RequestMeleeSwingForCurrentFrame()
         {
             _overrideNextThrustAsMeleeFrame = Time.frameCount;
+            _overrideNextMeleeAsThrustFrame = -1;
+        }
+
+        /// <summary>
+        /// Signals that the immediately-following TriggerMeleeAnim() call on this same frame should play a forward
+        /// cleave/thrust animation instead of a horizontal swing (used by alternating 2-hit MeleeWeapon combos).
+        /// </summary>
+        public void RequestThrustForCurrentFrame()
+        {
+            _overrideNextMeleeAsThrustFrame = Time.frameCount;
+            _overrideNextThrustAsMeleeFrame = -1;
         }
 
         public void TriggerAttackAnim()
@@ -196,10 +296,27 @@ namespace Orcos4.Characters
 
         public void TriggerMeleeAnim()
         {
+            if (_overrideNextMeleeAsThrustFrame == Time.frameCount)
+            {
+                _overrideNextMeleeAsThrustFrame = -1;
+                _overrideNextThrustAsMeleeFrame = -1;
+                TriggerThrustAnim();
+                return;
+            }
+
             if (_animator == null) return;
             if (_hasThrustTrigger) _animator.ResetTrigger(_triggerThrustHash);
             if (_hasMeleeTrigger)
             {
+                if (_animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null)
+                {
+                    var state = _animator.GetCurrentAnimatorStateInfo(0);
+                    if (state.shortNameHash == _attackMeleeStateHash && state.normalizedTime > 0.22f && !_animator.IsInTransition(0))
+                    {
+                        _animator.CrossFadeInFixedTime(_attackMeleeStateHash, 0.05f, 0, 0f);
+                        return;
+                    }
+                }
                 _animator.SetTrigger(_triggerMeleeHash);
             }
             else if (_hasAttackTrigger)
@@ -213,6 +330,7 @@ namespace Orcos4.Characters
             if (_overrideNextThrustAsMeleeFrame == Time.frameCount)
             {
                 _overrideNextThrustAsMeleeFrame = -1;
+                _overrideNextMeleeAsThrustFrame = -1;
                 TriggerMeleeAnim();
                 return;
             }
@@ -221,6 +339,15 @@ namespace Orcos4.Characters
             {
                 if (_hasMeleeTrigger) _animator.ResetTrigger(_triggerMeleeHash);
                 if (_hasAttackTrigger) _animator.ResetTrigger(_triggerAttackHash);
+                if (_animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null)
+                {
+                    var state = _animator.GetCurrentAnimatorStateInfo(0);
+                    if (state.shortNameHash == _attackThrustStateHash && state.normalizedTime > 0.22f && !_animator.IsInTransition(0))
+                    {
+                        _animator.CrossFadeInFixedTime(_attackThrustStateHash, 0.05f, 0, 0f);
+                        return;
+                    }
+                }
                 _animator.SetTrigger(_triggerThrustHash);
             }
             else
@@ -241,6 +368,15 @@ namespace Orcos4.Characters
         {
             if (_animator != null && _hasRangedTrigger)
             {
+                if (_animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null)
+                {
+                    var state = _animator.GetCurrentAnimatorStateInfo(0);
+                    if (state.shortNameHash == _attackRangedStateHash && state.normalizedTime > 0.20f && !_animator.IsInTransition(0))
+                    {
+                        _animator.CrossFadeInFixedTime(_attackRangedStateHash, 0.05f, 0, 0f);
+                        return;
+                    }
+                }
                 _animator.SetTrigger(_triggerRangedHash);
             }
         }
@@ -252,8 +388,8 @@ namespace Orcos4.Characters
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
 
-            var coop = FindAnyObjectByType<SalouCoopManager>();
-            bool lobbyOpen = coop != null && coop.IsLobbyOpen;
+            if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
+            bool lobbyOpen = _coop != null && _coop.IsLobbyOpen;
 
             var kb = Keyboard.current;
             Vector2 moveInput = lobbyOpen ? Vector2.zero : ReadMoveInput(kb);
@@ -322,6 +458,9 @@ namespace Orcos4.Characters
                 _dashTimer = dashDuration;
                 _dashCooldownTimer = dashCooldown;
                 if (_velocity.y < 0f) _velocity.y = 0f;
+                // Crisp dash launch visual tuck
+                _squashOffset = Mathf.Min(_squashOffset, -0.055f);
+                _squashVelocity = -0.35f;
                 if (_animator != null && _hasDashTrigger)
                 {
                     _animator.SetTrigger(_triggerDashHash);
@@ -366,6 +505,9 @@ namespace Orcos4.Characters
                 _velocity.y = Mathf.Sqrt(jumpHeight * -2f * gravity);
                 _jumpBufferTimer = 0f;
                 _coyoteTimer = 0f;
+                // Crisp takeoff stretch pulse (visual-only, feet stay pinned at local Y=0)
+                _squashOffset = Mathf.Clamp(jumpStretchAmount, 0f, 0.09f);
+                _squashVelocity = 0.25f;
 
                 if (_animator != null && _hasJumpTrigger)
                 {
@@ -417,10 +559,41 @@ namespace Orcos4.Characters
                 transform.position = _lastSafeGroundPos + Vector3.up * 0.5f;
                 _velocity = Vector3.zero;
                 _lastHorizontalMove = Vector3.zero;
+                _prevHorizontalVelocity = Vector3.zero;
                 actualTravel = Vector3.zero;
                 _dashTimer = _jumpBufferTimer = _coyoteTimer = _smoothedAnimSpeed = 0f;
+                _currentVisualPitch = _currentVisualRoll = _targetVisualPitch = _targetVisualRoll = 0f;
+                _squashOffset = _squashVelocity = 0f;
+                _airborneDuration = 0f;
+                _minAirborneVerticalVel = 0f;
                 _cc.enabled = true;
             }
+
+            // Track landing impact & compute visual-only acceleration lean, turn banking, and squash spring
+            bool nowGrounded = _cc.isGrounded;
+            if (!nowGrounded)
+            {
+                _airborneDuration += dt;
+                if (_velocity.y < _minAirborneVerticalVel)
+                {
+                    _minAirborneVerticalVel = _velocity.y;
+                }
+            }
+            else
+            {
+                if (!_wasGrounded && (_airborneDuration > 0.08f || _minAirborneVerticalVel < -3.2f))
+                {
+                    float impact = Mathf.Clamp01((-_minAirborneVerticalVel - 2.4f) / 14.0f);
+                    float maxSquash = Mathf.Clamp(landingSquashMax, 0.03f, 0.13f);
+                    _squashOffset = -Mathf.Lerp(maxSquash * 0.48f, maxSquash, impact);
+                    _squashVelocity = -0.45f * impact;
+                }
+                _airborneDuration = 0f;
+                _minAirborneVerticalVel = 0f;
+            }
+            _wasGrounded = nowGrounded;
+
+            UpdateVisualJuiceTargets(actualTravel, dt, sprintHeld, dashDt > 0f, nowGrounded);
 
             // Drive Animator cleanly with smooth damped 0..1 locomotion blend (Idle -> Walk -> Jog -> Sprint) + 3-stage Jump + Roll
             if (_animator != null)
@@ -431,14 +604,15 @@ namespace Orcos4.Characters
                     float horizSpeed = actualTravel.magnitude / dt;
                     float maxSprintSpeed = Mathf.Max(0.1f, moveSpeed * sprintMultiplier);
                     float targetNorm = Mathf.Clamp01(horizSpeed / maxSprintSpeed);
-                    _smoothedAnimSpeed = Mathf.Lerp(_smoothedAnimSpeed, targetNorm, 1f - Mathf.Exp(-(targetNorm < _smoothedAnimSpeed ? 23f : 16f) * dt));
+                    float blendRate = targetNorm < _smoothedAnimSpeed ? 24f : (sprintHeld ? 20f : 16f);
+                    _smoothedAnimSpeed = Mathf.Lerp(_smoothedAnimSpeed, targetNorm, 1f - Mathf.Exp(-blendRate * dt));
                     if (_smoothedAnimSpeed < 0.015f && targetNorm < 0.01f) _smoothedAnimSpeed = 0f;
                     _animator.SetFloat(_speedHash, _smoothedAnimSpeed);
                 }
 
                 if (_hasGroundedParam)
                 {
-                    _animator.SetBool(_isGroundedHash, _cc.isGrounded);
+                    _animator.SetBool(_isGroundedHash, nowGrounded);
                 }
 
                 if (_hasVerticalVelParam)
@@ -446,6 +620,82 @@ namespace Orcos4.Characters
                     _animator.SetFloat(_verticalVelHash, _velocity.y);
                 }
             }
+        }
+
+        private void UpdateVisualJuiceTargets(Vector3 actualTravel, float dt, bool sprintHeld, bool isDashingFrame, bool grounded)
+        {
+            Vector3 horizVel = actualTravel / dt;
+            Vector3 horizAccel = (horizVel - _prevHorizontalVelocity) / dt;
+            _prevHorizontalVelocity = horizVel;
+
+            float maxSprintSpeed = Mathf.Max(0.1f, moveSpeed * sprintMultiplier);
+            float speedNorm = Mathf.Clamp01(horizVel.magnitude / maxSprintSpeed);
+
+            Vector3 localVel = transform.InverseTransformDirection(horizVel);
+            Vector3 localAccel = transform.InverseTransformDirection(horizAccel);
+
+            float currentYaw = transform.eulerAngles.y;
+            float yawRate = _hasPrevYaw ? Mathf.DeltaAngle(_prevYawDegrees, currentYaw) / dt : 0f;
+            _prevYawDegrees = currentYaw;
+            _hasPrevYaw = true;
+
+            if (isDashingFrame)
+            {
+                _targetVisualPitch = Mathf.Clamp(dashLeanDegrees, 0f, 12f);
+                _targetVisualRoll = 0f;
+            }
+            else
+            {
+                // Forward lean from sustained sprint/jog speed + crisp acceleration burst
+                float forwardSpeedNorm = Mathf.Clamp(localVel.z / maxSprintSpeed, -0.65f, 1.0f);
+                float accelForwardNorm = Mathf.Clamp(localAccel.z / 26f, -0.55f, 0.75f);
+                float sprintBonus = sprintHeld && forwardSpeedNorm > 0.55f ? 0.35f : 0f;
+                float airPitchBias = !grounded ? Mathf.Clamp(_velocity.y * 0.22f, -1.6f, 2.2f) : 0f;
+
+                float pitchRaw = (forwardSpeedNorm * 0.62f + accelForwardNorm * 0.38f + sprintBonus) * maxAccelPitchDegrees + airPitchBias;
+                _targetVisualPitch = Mathf.Clamp(pitchRaw, -maxAccelPitchDegrees * 0.55f, maxAccelPitchDegrees * 1.25f);
+
+                // Smooth banking into turns (turning right -> yawRate > 0 -> bank right = negative Z roll)
+                float turnBank = -Mathf.Clamp(yawRate / 260f, -1f, 1f) * maxTurnBankDegrees * Mathf.Clamp01(speedNorm * 1.35f);
+                float strafeBank = -Mathf.Clamp(localAccel.x / 24f, -0.6f, 0.6f) * (maxTurnBankDegrees * 0.45f);
+                _targetVisualRoll = Mathf.Clamp(turnBank + strafeBank, -maxTurnBankDegrees, maxTurnBankDegrees);
+            }
+
+            float leanAlpha = 1f - Mathf.Exp(-Mathf.Max(4f, leanResponseSpeed) * dt);
+            _currentVisualPitch = Mathf.Lerp(_currentVisualPitch, _targetVisualPitch, leanAlpha);
+            _currentVisualRoll = Mathf.Lerp(_currentVisualRoll, _targetVisualRoll, leanAlpha);
+
+            // Critically damped spring for landing squash & jump stretch recovery (dt-clamped for WebGL hitch stability)
+            const float springStiffness = 230f;
+            const float springDamping = 24f;
+            float springDt = Mathf.Min(dt, 0.033f);
+            float springForce = -springStiffness * _squashOffset - springDamping * _squashVelocity;
+            _squashVelocity = Mathf.Clamp(_squashVelocity + springForce * springDt, -4.5f, 4.5f);
+            _squashOffset = Mathf.Clamp(_squashOffset + _squashVelocity * springDt, -0.14f, 0.10f);
+            if (Mathf.Abs(_squashOffset) < 0.0008f && Mathf.Abs(_squashVelocity) < 0.005f)
+            {
+                _squashOffset = 0f;
+                _squashVelocity = 0f;
+            }
+        }
+
+        private void LateUpdate()
+        {
+            if (!isLocallyControlled || !_visualRootReady || _visualRoot == null) return;
+
+            // Left-multiply Hero-space pitch/roll onto the rig's base rotation so axis-baked FBX rigs
+            // lean cleanly forward and bank into turns around the feet pivot (0,0,0) without ever tilting CharacterController!
+            Quaternion leanHeroSpace = Quaternion.Euler(_currentVisualPitch, 0f, _currentVisualRoll);
+            _visualRoot.localRotation = leanHeroSpace * _visualBaseRot;
+
+            // Volume-preserving vertical squash/stretch mapped onto the rig's true vertical local axis
+            float vertScale = Mathf.Clamp(1f + _squashOffset, 0.86f, 1.10f);
+            float horizScale = 1f / Mathf.Sqrt(vertScale);
+            Vector3 squashFactors = new Vector3(
+                Mathf.Lerp(horizScale, vertScale, _visualUpMask.x),
+                Mathf.Lerp(horizScale, vertScale, _visualUpMask.y),
+                Mathf.Lerp(horizScale, vertScale, _visualUpMask.z));
+            _visualRoot.localScale = Vector3.Scale(_visualBaseScale, squashFactors);
         }
 
         private static Vector2 ReadMoveInput(Keyboard kb)
