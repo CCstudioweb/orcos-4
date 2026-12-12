@@ -34,14 +34,35 @@ public static class SalouAccess
         Box(root,"Paint",(a+b)*.5f,new Vector3(width,.004f,(b-a).magnitude),Atan2(b.x-a.x,b.z-a.z)*Rad2Deg,m);
     }
 
-    static void Rentals(Transform root)
+    // Two timber runners per rental. Their upper faces touch the chine of
+    // each PWC model. Both slope down from the shared walkway to open water.
+    static void Cradle(Transform jet, float x, float walkwayEdge, Material wood)
+    {
+        const float pitch=7f, cant=23f, height=.18f, width=.19f;
+        bool sport=PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(jet.gameObject).Contains("SportPWC");
+        float chineX=sport?.253f:.272f;
+        float chineY=sport?.068f:.073f;
+        var dock=jet.parent;
+        jet.localPosition=new Vector3(x,.245f,walkwayEdge-1.82f);
+        jet.localRotation=Quaternion.Euler(0,180,0)*Quaternion.Euler(pitch,0,0);
+        PrefabUtility.RecordPrefabInstancePropertyModifications(jet);
+        foreach(int side in new[]{-1,1}) {
+            var tilt=Quaternion.Euler(0,0,side*cant);
+            var contact=new Vector3(side*chineX,chineY,0);
+            var center=contact-tilt*Vector3.up*(height*.5f);
+            var bar=Box(dock,"PWC_Timber_"+jet.name+(side<0?"_L":"_R"),
+                jet.localPosition+jet.localRotation*center,new Vector3(width,height,3.69f),0,wood);
+            bar.localRotation=jet.localRotation*tilt;
+        }
+    }
+
+    public static void Rentals()
     {
         var wood=Mat("PontoonWood");
-        var edge=Mat("DarkMetal");
-        var steel=Mat("BrushedMetal");
         var jets=Object.FindObjectsByType<Transform>();
         foreach(var t in jets) {
-            if(t.name.StartsWith("FloatingPad_")) {
+            if(t.name.StartsWith("FloatingPad_") || t.name.StartsWith("FloatBay_") ||
+               t.name.StartsWith("FloatBumper_")) {
                 t.GetComponent<Renderer>().enabled=false;
                 if(t.TryGetComponent<Collider>(out var c)) c.enabled=false;
             }
@@ -50,23 +71,23 @@ public static class SalouAccess
         west.position=new Vector3(-16.55f,.015f,-68.5f);
         west.rotation=Quaternion.Euler(0,6,0);
         foreach(var t in jets) {
-            if(t.name.StartsWith("FloatBay_")||t.name=="Floating_Walkway"){
-                t.GetComponent<Renderer>().sharedMaterial=wood;
-                var parent=t.parent;
-                var p=parent.position;
-                p.y=.015f;
-                parent.position=p;
-                if(!parent.GetComponent<Orcos4.Environment.MooredVessel>())
-                    parent.gameObject.AddComponent<Orcos4.Environment.MooredVessel>();
-            }
-            if(t.name.StartsWith("Platform_JetSki_")){
-                var lp=t.localPosition;
-                lp.y=.24f;
-                t.localPosition=lp;
-                PrefabUtility.RecordPrefabInstancePropertyModifications(t);
-            }
+            if(!t || t.name!="Floating_Walkway") continue;
+            t.GetComponent<Renderer>().sharedMaterial=wood;
+            var parent=t.parent;
+            var p=parent.position;
+            p.y=.015f;
+            parent.position=p;
+            if(!parent.GetComponent<Orcos4.Environment.MooredVessel>())
+                parent.gameObject.AddComponent<Orcos4.Environment.MooredVessel>();
+            for(int i=parent.childCount-1;i>=0;i--)
+                if(parent.GetChild(i).name.StartsWith("PWC_Timber_"))
+                    Object.DestroyImmediate(parent.GetChild(i).gameObject);
+            float edge=t.localPosition.z-t.localScale.z*.5f;
+            foreach(Transform child in parent)
+                if(child.name.StartsWith("Platform_JetSki_"))
+                    Cradle(child,child.localPosition.x,edge,wood);
         }
-        const string dock="North quay • pontó de fusta";
+        const string dock="North quay - timber runners";
         var existing=GameObject.Find(dock);
         var raft=existing?existing.transform:new GameObject(dock).transform;
         for(int i=raft.childCount-1;i>=0;i--)
@@ -76,20 +97,9 @@ public static class SalouAccess
         if(!raft.GetComponent<Orcos4.Environment.MooredVessel>()) raft.gameObject.AddComponent<Orcos4.Environment.MooredVessel>();
         Box(raft,"Gangway",new Vector3(6.375f,.12f,2.38f),new Vector3(15.15f,.24f,1.08f),0,wood);
         for(int i=0;i<6;i++) {
-            float x=i*2.55f;
-            Box(raft,"Deck",new Vector3(x,.12f,0),new Vector3(2.15f,.24f,3.68f),0,wood);
-            Box(raft,"Rubber fender",new Vector3(x,.12f,-1.856f),new Vector3(2.18f,.155f,.055f),0,edge);
-            foreach(int side in new[]{-1,1}){
-                Box(raft,"Float",new Vector3(x+side*.83f,-.04f,0),new Vector3(.36f,.25f,3.55f),0,edge);
-                Box(raft,"Guide",new Vector3(x+side*.48f,.265f,0),new Vector3(.11f,.065f,2.75f),0,steel);
-            }
             var jet=GameObject.Find("NorthQuay_Floating_JetSki_"+(i+1)).transform;
             jet.SetParent(raft,true);
-            jet.SetPositionAndRotation(raft.TransformPoint(x,.24f,0),raft.rotation);
-            float min=float.PositiveInfinity;
-            foreach(var r in jet.GetComponentsInChildren<Renderer>()) min=Min(min,r.bounds.min.y);
-            jet.position+=Vector3.up*(.255f-min);
-            PrefabUtility.RecordPrefabInstancePropertyModifications(jet);
+            Cradle(jet,i*2.55f,1.84f,wood);
         }
     }
 
@@ -148,14 +158,7 @@ public static class SalouAccess
 
     public static void Apply(Transform root)
     {
-        Rentals(root);
-        foreach(int n in new[]{5,6,7,8,11}) {
-            var palm=GameObject.Find("PalmTree_"+n).transform;
-            var p=palm.position;
-            p.x=n==5?39.3f:n==6?36.8f:n==7?34.4f:n==8?31.8f:43.9f;
-            palm.position=p;
-            PrefabUtility.RecordPrefabInstancePropertyModifications(palm);
-        }
+        Rentals();
         var white=Mat("ParkingWhite");
         var yellow=Mat("ParkingYellow");
         var asphalt=Mat("AsphaltRoad");
@@ -238,4 +241,6 @@ public static class SalouAccess
         Physics.SyncTransforms();
     }
 }
+
+
 

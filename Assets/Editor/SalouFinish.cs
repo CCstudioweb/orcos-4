@@ -204,26 +204,6 @@ public static class SalouFinish
         EditorUtility.SetDirty(pool);
         GameObject.Find("Pool_InnerShimmer").GetComponent<Renderer>().enabled=false;
 
-        // Dappled leaf clusters around the three terrace canopies.
-        var leaves=new Geometry();
-        var rand=new System.Random(481);
-        float R()=>(float)rand.NextDouble();
-        for(int i=0;i<1950;i++){
-            float y=R()*2-1;
-            var p=(Radial(2*PI*R())*Sqrt(1-y*y)+Vector3.up*y)*(.46f+R()*.09f);
-            var d=Radial(R()*PI*2)*.061f;
-            var b=Vector3.up*.067f+Radial(R()*PI*2)*.029f;
-            leaves.Quad(rand.Next(3),p-d,p+b,p+d,p-b);
-        }
-        var crown=leaves.Save("ShadeTree");
-        var a=Surface("Olive",new Color(.25f,.37f,.18f));
-        var bMat=Surface("Sunleaf",new Color(.4f,.5f,.22f));
-        var c=Surface("Laurel",new Color(.18f,.31f,.14f));
-        foreach(var tree in Object.FindObjectsByType<Transform>().Where(t=>t.name.StartsWith("Terrassa_ShadeTree_")))
-        foreach(var r in tree.GetComponentsInChildren<Renderer>().Where(r=>r.name.StartsWith("Canopy_"))){
-            r.sharedMaterial=c;
-            Place(root,"Foliage",crown,r.bounds.center,a,bMat,c).transform.localScale=r.bounds.size;
-        }
     }
 
     static Texture2D Normal(string file)
@@ -285,6 +265,11 @@ public static class SalouFinish
         if(old) Object.DestroyImmediate(old);
         var root=new GameObject(group).transform;
         SalouAccess.Apply(root);
+        SalouParkingDetail.Apply(root);
+        SalouTerrace.Apply(root);
+        SalouShoreFinish.Apply(root);
+        SalouIllusion.Apply(root);
+        SalouSkyline.Apply(root);
         var palm=Palm();
         var hedge=Hedge();
         var trunk=Surface("Bark",new Color(.41f,.30f,.205f));
@@ -295,7 +280,17 @@ public static class SalouFinish
         var light=Surface("MyrtleLight",new Color(.28f,.41f,.17f));
         foreach(var t in Object.FindObjectsByType<Transform>())
         {
-            if(t.name.StartsWith("PalmTree_")||t.name.Contains("_Palm_") && (t.name.StartsWith("JaumeI")||t.name.StartsWith("Miramar")||t.name.StartsWith("Mirador")))
+            string n=t.name;
+            if(n.StartsWith("Harbor_Bench_") || n.StartsWith("Harbor_TrashBin_") ||
+               n.StartsWith("Harbor_OlivePlanter_") || n.StartsWith("Espigon_MarinaBin_") ||
+               n.StartsWith("Espigon_BlueBin_") || n.StartsWith("Pier_Corner_Planter_") ||
+               n.StartsWith("Terrace_Planter_") || n.StartsWith("Terrassa_ShadeTree_") ||
+               n.StartsWith("PalmTree_")) {
+                t.gameObject.SetActive(false);
+                PrefabUtility.RecordPrefabInstancePropertyModifications(t.gameObject);
+                continue;
+            }
+            if(t.name.Contains("_Palm_") && (t.name.StartsWith("JaumeI")||t.name.StartsWith("Miramar")||t.name.StartsWith("Mirador")))
             {
                 var rs=t.GetComponentsInChildren<Renderer>();
                 if(rs.Length==0) continue;
@@ -320,6 +315,16 @@ public static class SalouFinish
             }
             if(t.name.StartsWith("Terrace_HedgeCrown_")) t.GetComponent<Renderer>().sharedMaterial=mid;
         }
+        // Crown centres along the two paths east of the club and west beach edge.
+        Vector2[] groves={new(42,4),new(42,-8),new(44,-19),new(46,-32),new(48,-45),
+            new(59,5),new(60,-8),new(61,-22),new(63,-34),new(64,-46),
+            new(-39,12),new(-41,1),new(-42,-10),new(-44,-22)};
+        for(int i=0;i<groves.Length;i++){
+            Vector2 loc=groves[i];
+            var tree=Place(root,"Phoenix",palm,new Vector3(loc.x,1.42f,loc.y),trunk,leaf,tips).transform;
+            tree.localScale=Vector3.one*(.86f+.05f*(i%4));
+            tree.rotation=Quaternion.Euler(0,137*i,0);
+        }
         Club(root);
         Atmosphere(root);
         SalouFleetFinish.Apply();
@@ -336,7 +341,7 @@ public static class SalouFinish
         RenderSettings.ambientEquatorColor=new Color(.81f,.81f,.79f);
         RenderSettings.ambientGroundColor=new Color(.58f,.52f,.45f);
         RenderSettings.fogStartDistance=55;
-        RenderSettings.fogEndDistance=620;
+        RenderSettings.fogEndDistance=945;
         var rp=(UniversalRenderPipelineAsset)GraphicsSettings.currentRenderPipeline;
         rp.shadowDistance=110;
         rp.mainLightShadowmapResolution=4096;
@@ -347,7 +352,9 @@ public static class SalouFinish
             data.antialiasing=AntialiasingMode.SubpixelMorphologicalAntiAliasing;
             data.antialiasingQuality=AntialiasingQuality.High;
         }
+        PortVisibilitySetup.Apply();
         AssetDatabase.SaveAssets();
     }
 }
+
 
