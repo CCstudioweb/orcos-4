@@ -35,14 +35,6 @@ namespace Orcos4.Multiplayer
             "Mihail",
             "Vadillo"
         };
-        private readonly string[] _heroRoles =
-        {
-            "Capitán",
-            "Guardián",
-            "Las 3 N",
-            "Piti Fuego",
-            "Arcano"
-        };
         // Display order in Lobby Character Selector: Nacho FIRST by default!
         private readonly int[] _heroDisplayOrder = { 2, 0, 1, 3, 4 };
         private readonly Texture2D[] _heroPortraits = new Texture2D[5];
@@ -52,7 +44,6 @@ namespace Orcos4.Multiplayer
         private bool _pendingInitialHeroIntro = true;
 
         // Marine-blue & Coastal Gold glass theme (matches PlaytestHUD)
-        private readonly Color _colScrim = new Color(0.01f, 0.05f, 0.11f, 0.78f);
         private readonly Color _colCardBg = new Color(0.03f, 0.11f, 0.21f, 0.94f);
         private readonly Color _colPanelBg = new Color(0.02f, 0.08f, 0.16f, 0.90f);
         private readonly Color _colTurquoise = new Color(0.00f, 0.71f, 0.85f, 1.00f);
@@ -82,20 +73,14 @@ namespace Orcos4.Multiplayer
         // Instance-owned IMGUI textures & styles
         private Texture2D _whiteTex;
         private Texture2D _circleRingTex;
-        private GUIStyle _titleStyle;
         private GUIStyle _sectionHeaderStyle;
         private GUIStyle _labelStyle;
         private GUIStyle _mutedStyle;
-        private GUIStyle _statusBadgeStyle;
         private GUIStyle _giantCodeStyle;
         private GUIStyle _buttonTextStyle;
         private GUIStyle _buttonGoldTextStyle;
         private GUIStyle _inputStyle;
-        private GUIStyle _pillStyle;
         private GUIStyle _footerStyle;
-        private GUIStyle _heroRoleStyle;
-        private GUIStyle _passiveStyle;
-        private GUIStyle _summaryStyle;
         private bool _stylesReady;
 
         private void Awake()
@@ -103,11 +88,15 @@ namespace Orcos4.Multiplayer
             _whiteTex = new Texture2D(1, 1, TextureFormat.RGBA32, false);
             _whiteTex.SetPixel(0, 0, Color.white);
             _whiteTex.Apply();
-            _circleRingTex = CreateCircleRingTex(64);
+            _circleRingTex = CreateCircleRingTex(128);
+            CreateMenuArt();
+            _showcase=gameObject.AddComponent<SalouLobbyShowcase>();
         }
 
         private void OnDestroy()
         {
+            if (_veil) Destroy(_veil);
+            if (_fade) Destroy(_fade);
             if (_whiteTex != null)
             {
                 Destroy(_whiteTex);
@@ -154,7 +143,6 @@ namespace Orcos4.Multiplayer
             if (coopManager != null && coopManager.IsLobbyOpen)
             {
                 ApplyCursorStateForLobby(true);
-                TriggerRefreshRooms();
             }
 
             _wasLobbyOpenLastFrame = coopManager != null && coopManager.IsLobbyOpen;
@@ -179,6 +167,7 @@ namespace Orcos4.Multiplayer
             {
                 _joinCodeInput = coopManager.PendingInviteRoomCode;
                 _appliedPendingInviteCode = true;
+                _showRooms = _joinTab = true;
                 SetFeedback($"¡Invitación recibida! Código {_joinCodeInput} listo — pulsa UNIRSE.", _colGold);
             }
         }
@@ -191,6 +180,22 @@ namespace Orcos4.Multiplayer
             SyncPendingInviteCode();
 
             var kb = Keyboard.current;
+            if (coopManager.IsLobbyOpen && kb != null && kb.escapeKey.wasPressedThisFrame && (_showOptions || _showRooms))
+            {
+                _showOptions = _showRooms = _isTypingInTextField = false;
+                _clearFocus = true;
+                return;
+            }
+            if (coopManager.IsLobbyOpen && kb != null && !_isTypingInTextField)
+            {
+                if (!_showRooms && kb.oKey.wasPressedThisFrame) _showOptions=!_showOptions;
+                if (!_showRooms && !_showOptions)
+                {
+                    if (kb.leftArrowKey.wasPressedThisFrame) SelectHero(_heroDisplayOrder[(_heroSlot+4)%5]);
+                    if (kb.rightArrowKey.wasPressedThisFrame) SelectHero(_heroDisplayOrder[(_heroSlot+1)%5]);
+                    if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame) SetLobbyOpen(false);
+                }
+            }
             if (kb != null && kb.lKey.wasPressedThisFrame && !_isTypingInTextField)
             {
                 // Don't accidentally close the pre-match waiting lobby via keyboard before picking a hero/clicking start
@@ -202,10 +207,11 @@ namespace Orcos4.Multiplayer
             }
 
             bool isOpenNow = coopManager.IsLobbyOpen;
+            UpdatePause(isOpenNow);
             if (isOpenNow != _wasLobbyOpenLastFrame)
             {
                 ApplyCursorStateForLobby(isOpenNow);
-                if (isOpenNow)
+                if (isOpenNow && _showRooms)
                 {
                     TriggerRefreshRooms();
                 }
@@ -227,6 +233,7 @@ namespace Orcos4.Multiplayer
                     PlayHeroIntroVoice(_selectedHeroIndex);
                 }
 
+                if (!_showRooms) return;
                 _autoRefreshTimer -= Time.unscaledDeltaTime;
                 if (_autoRefreshTimer <= 0f && !_isLoadingRooms)
                 {
@@ -239,14 +246,68 @@ namespace Orcos4.Multiplayer
             }
         }
 
+        private bool _pausedSolo;
+        private float _gameSpeed;
+
+        private void UpdatePause(bool open)
+        {
+            bool pause = open && waveManager && waveManager.MatchStarted && coopManager && !coopManager.IsInRoom;
+            if (pause == _pausedSolo) return;
+            if (pause)
+            {
+                _gameSpeed = Time.timeScale;
+                Time.timeScale = 0f;
+            }
+            else Time.timeScale = _gameSpeed;
+            _pausedSolo = pause;
+        }
+
+        private void OnDisable() => UpdatePause(false);
+
+        public void ReturnToSelection()
+        {
+            if (!waveManager || !coopManager || coopManager.IsInRoom) return;
+            SetLobbyOpen(true);
+            waveManager.RestartMatch();
+            UpdatePause(true);
+            _pendingInitialHeroIntro = false;
+            PlayHeroIntroVoice(_selectedHeroIndex);
+        }
+
+        private void DrawRunSummary(float center, float mid)
+        {
+            if (!waveManager) return;
+            float x=center-172f,y=mid-125f;
+            Panel(new Rect(x-22,y-24,388,298),_ink,16);
+            Type(new Rect(x,y,344,52),_pausedSolo ? "EN PAUSA" : "EN PARTIDA",42,_colSunWhite,TextAnchor.MiddleCenter,2);
+            y+=60;
+            Type(new Rect(x,y,344,30),$"OLEADA {waveManager.CurrentWave} / {waveManager.TotalWaves}",23,_teal,TextAnchor.MiddleCenter);
+            y+=43;
+            void Stat(string label, int amount)
+            {
+                Type(new Rect(x+10,y,310,28),label,17,_colMuted,weight:0);
+                Type(new Rect(x,y,334,28),amount.ToString(),22,_colGold,TextAnchor.MiddleRight);
+                y+=30;
+            }
+            Stat("Puntos de fisura", waveManager.RiftHealth);
+            Stat("Enemigos derrotados", waveManager.TotalKills);
+            Stat("Oro disponible", waveManager.Gold);
+            y+=12;
+            Type(new Rect(x,y,344,34),_pausedSolo ? "Pulsa L para continuar" : "El equipo sigue jugando",16,_colMuted,TextAnchor.MiddleCenter,0);
+        }
+
         public void SetLobbyOpen(bool open)
         {
             if (coopManager == null) return;
             if (!open && squadSwitcher != null && squadSwitcher.ActiveHeroIndex != _selectedHeroIndex)
                 squadSwitcher.TrySwitchToIndex(_selectedHeroIndex);
+            _showRooms = open && coopManager.IsInRoom;
+            _showOptions = false;
             coopManager.IsLobbyOpen = open;
             _wasLobbyOpenLastFrame = open;
             _isTypingInTextField = false;
+            UpdatePause(open);
+            _clearFocus = true;
             ApplyCursorStateForLobby(open);
             if (!open)
             {
@@ -259,7 +320,7 @@ namespace Orcos4.Multiplayer
                     waveManager.BeginMatchFromLobby();
                 }
             }
-            else
+            else if (_showRooms)
             {
                 TriggerRefreshRooms();
             }
@@ -372,14 +433,6 @@ namespace Orcos4.Multiplayer
             if (_stylesReady) return;
             _stylesReady = true;
 
-            _titleStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 18,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleLeft
-            };
-            _titleStyle.normal.textColor = _colGold;
-
             _sectionHeaderStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 13,
@@ -404,14 +457,6 @@ namespace Orcos4.Multiplayer
                 wordWrap = true
             };
             _mutedStyle.normal.textColor = _colMuted;
-
-            _statusBadgeStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 11,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
-            _statusBadgeStyle.normal.textColor = _colEmerald;
 
             _giantCodeStyle = new GUIStyle(GUI.skin.label)
             {
@@ -447,41 +492,7 @@ namespace Orcos4.Multiplayer
             _inputStyle.normal.textColor = _colSunWhite;
             _inputStyle.focused.textColor = _colGold;
 
-            _pillStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 13,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter
-            };
-            _pillStyle.normal.textColor = _colSunWhite;
-
             _footerStyle = new GUIStyle(_mutedStyle);
-
-            _heroRoleStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 10,
-                fontStyle = FontStyle.Normal,
-                alignment = TextAnchor.MiddleCenter
-            };
-            _heroRoleStyle.normal.textColor = _colMuted;
-
-            _passiveStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 11,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleLeft,
-                clipping = TextClipping.Clip
-            };
-            _passiveStyle.normal.textColor = _colGold;
-
-            _summaryStyle = new GUIStyle(GUI.skin.label)
-            {
-                fontSize = 11,
-                fontStyle = FontStyle.Bold,
-                alignment = TextAnchor.MiddleCenter,
-                clipping = TextClipping.Clip
-            };
-            _summaryStyle.normal.textColor = _colSunWhite;
         }
 
         private void OnGUI()
@@ -509,289 +520,284 @@ namespace Orcos4.Multiplayer
             }
         }
 
+        internal bool ShowPreview => coopManager && coopManager.IsLobbyOpen && squadSwitcher &&
+            (!waveManager || !waveManager.MatchStarted) && Screen.width > 1.18f * Screen.height;
+        internal float PreviewViewportX => .745f;
+        private SalouLobbyShowcase _showcase;
+        private bool _showRooms, _showOptions, _clearFocus;
+        private Texture2D _veil, _fade;
+        private GUIStyle _display, _caption, _body;
+        private Font _heavyFont, _boldFont, _bodyFont;
+        private readonly Color _ink = new(.023f,.067f,.124f);
+        private readonly Color _teal = new(.29f,.92f,.93f);
+        private readonly Color _deck = new(.063f,.15f,.236f,.96f);
+        private readonly Color _line = new(.33f,.58f,.72f,.42f);
+
+        private void CreateMenuArt()
+        {
+            _heavyFont=Resources.Load<Font>("Type/BarlowCondensed-BlackItalic");
+            _boldFont=Resources.Load<Font>("Type/BarlowCondensed-Bold");
+            _bodyFont=Resources.Load<Font>("Type/Barlow-SemiBold");
+            _veil=new Texture2D(256,1,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
+            _fade=new Texture2D(1,128,TextureFormat.RGBA32,false){wrapMode=TextureWrapMode.Clamp};
+            for(int i=0;i<256;i++)
+            {
+                float t=i/255f;
+                float a=1f-Mathf.SmoothStep(0f,1f,Mathf.InverseLerp(.36f,.706f,t));
+                _veil.SetPixel(i,0,new Color(.016f,.06f,.116f,.976f*a));
+            }
+            for(int i=0;i<128;i++)_fade.SetPixel(0,i,new Color(.01f,.041f,.097f,Mathf.Pow(1-i/127f,1.5f)*.96f));
+            _veil.Apply(false,true); _fade.Apply(false,true);
+        }
+
+        private GUIStyle TextStyle(Font font) => new GUIStyle(GUI.skin.label)
+        {
+            font=font, fontStyle=FontStyle.Normal, padding=new RectOffset(),
+            clipping=TextClipping.Clip, alignment=TextAnchor.MiddleLeft, wordWrap=false
+        };
+
+        private void Type(Rect rect, string label, int size, Color color,
+            TextAnchor align=TextAnchor.MiddleLeft, int weight=1)
+        {
+            var style=weight==2?_display:weight==1?_caption:_body;
+            style.fontSize=size;
+            style.alignment=align;
+            style.normal.textColor=color;
+            GUI.Label(rect,label,style);
+        }
+
+        private void Panel(Rect r, Color c, float radius=8f)
+        {
+            GUI.DrawTexture(r,Texture2D.whiteTexture,ScaleMode.StretchToFill,true,0,c,0,radius);
+        }
+
+        private bool MenuButton(Rect r,string label,bool primary=false,bool active=false,int size=20)
+        {
+            bool over=r.Contains(Event.current.mousePosition);
+            var border=active?_teal:over?_colSunWhite:_line;
+            var fill=primary?Color.Lerp(_colGold,Color.white,over?.19f:0):active?
+                new Color(.05f,.28f,.36f):Color.Lerp(_deck,Color.white,over?.08f:0);
+            Panel(r,primary?_colGold:border,9);
+            Panel(new Rect(r.x+1.5f,r.y+1.5f,r.width-3,r.height-3),fill,8);
+            Type(r,label,size,primary?_ink:active?_teal:_colSunWhite,TextAnchor.MiddleCenter);
+            return GUI.Button(r,GUIContent.none,GUIStyle.none);
+        }
+
         private void DrawLobbyModal()
         {
-            // Fullscreen marine-navy translucent scrim
-            DrawSolidRect(new Rect(0f, 0f, Screen.width, Screen.height), _colScrim);
+            if (_display==null)
+            {
+                _display=TextStyle(_heavyFont); _caption=TextStyle(_boldFont); _body=TextStyle(_bodyFont);
+                _inputStyle.font=_bodyFont;
+                _inputStyle.fontStyle=FontStyle.Normal;
+                _inputStyle.fontSize=16;
+                _labelStyle.font=_bodyFont; _mutedStyle.font=_bodyFont;
+                _sectionHeaderStyle.font=_boldFont; _sectionHeaderStyle.fontSize=17;
+                _buttonGoldTextStyle.font=_boldFont; _buttonTextStyle.font=_boldFont;
+                _buttonGoldTextStyle.fontSize=_buttonTextStyle.fontSize=17;
+                _buttonGoldTextStyle.fontStyle=_buttonTextStyle.fontStyle=_sectionHeaderStyle.fontStyle=FontStyle.Normal;
+                _labelStyle.fontStyle=FontStyle.Normal;
+            }
+            var prev=GUI.matrix;
+            Rect safe=Screen.safeArea;
+            if (safe.width < 1 || safe.height < 1) safe=new Rect(0,0,Screen.width,Screen.height);
+            bool narrow=safe.width<=safe.height*1.18f;
+            float scale=narrow ? Mathf.Min(safe.width/558f,safe.height/770f) : Mathf.Min(safe.width/1000f,safe.height/670f);
+            float w=safe.width/scale,h=safe.height/scale;
+            GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),_veil);
+            GUI.DrawTexture(new Rect(0,Screen.height*.72f,Screen.width,Screen.height*.28f),_fade);
+            if(narrow || _showRooms || _showOptions || !ShowPreview)
+                DrawSolidRect(new Rect(0,0,Screen.width,Screen.height),new Color(.01f,.052f,.10f,narrow?.96f:.65f));
+            GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x,Screen.height-safe.yMax),Quaternion.identity,new Vector3(scale,scale,1));
+            try
+            {
+                if (_clearFocus) { GUI.FocusControl(null); _clearFocus=false; }
+                if(_showRooms) DrawRooms(w,h,narrow);
+                else if(_showOptions) DrawSettings(w,h);
+                else DrawRoster(w,h,narrow);
+            }
+            finally { GUI.matrix=prev; }
+        }
 
-            float modalW = Mathf.Min(900f, Screen.width - 32f);
-            float modalH = Mathf.Min(656f, Screen.height - 28f);
-            Rect modal = new Rect((Screen.width - modalW) * 0.5f, (Screen.height - modalH) * 0.5f, modalW, modalH);
+        private void DrawRoster(float w,float h,bool narrow)
+        {
+            float width=narrow ? 506f:Mathf.Min(575,w*.47f);
+            float x=narrow?(w-width)*.5f:Mathf.Clamp(w*.053f,38f,130f);
+            float y=(h-(narrow?736f:640f))*.5f;
+            if(MenuButton(new Rect(w-144f,narrow?12f:22f,118f,42f),audioSettings && audioSettings.allMuted?"SIN AUDIO":"OPCIONES",size:18))
+                _showOptions=true;
 
-            DrawBorderedBox(modal, _colCardBg, _colGold, 2f);
-            DrawSolidRect(new Rect(modal.x, modal.y, modal.width * 0.38f, 4f), _colCoral);
-            DrawSolidRect(new Rect(modal.x + modal.width * 0.38f, modal.y, modal.width * 0.62f, 4f), _colTurquoise);
+            // Hand-set title block in the same gold and marine blue as the match HUD.
+            Type(new Rect(x+3,y,width-110,24),"PORT DE SALOU    /    COSTA DAURADA",17,_teal);
+            Type(new Rect(x-3,y+12,323,101),"ORCOS",91,_colSunWhite,weight:2);
+            float titleWidth=_display.CalcSize(new GUIContent("ORCOS")).x;
+            Type(new Rect(x+titleWidth+6,y+12,84,101),"4",91,_colGold,weight:2);
+            DrawSolidRect(new Rect(x+2,y+112,50,4),_colCoral);
+            Type(new Rect(x+66,y+100,width-64,28),"Defiende la fisura del Nàutic",18,_colMuted,weight:0);
 
-            bool compact = modalW < 760f;
-            bool compactH = modalH < 580f;
-            float pad = compact ? 12f : 16f;
-            float innerW = modal.width - pad * 2f;
-            float curY = modal.y + (compactH ? 8f : 10f);
+            y+=155;
+            Type(new Rect(x,y,width,25),"ELIGE A TU HÉROE",21,_colSunWhite);
+            Type(new Rect(x,y,width,25),($"{_heroSlot+1:00}   /   05"),16,_teal,TextAnchor.MiddleRight);
+            float gap=9f;float cardW=(width-4*gap)/5f;
+            y+=34;
+            for(int i=0;i<5;i++)
+            {
+                int id=_heroDisplayOrder[i];
+                Rect r=new Rect(x+i*(cardW+gap),y,cardW,114);
+                bool selected=_selectedHeroIndex==id;
+                if(DrawHeroPortraitCard(r,id,selected,false)) SelectHero(id,true);
+            }
+            y+=130;
+            int idx=_selectedHeroIndex;
+            Type(new Rect(x,y,width,27),HeroCombatAndLoadout.GetPassiveNameForHero(idx).ToUpperInvariant(),20,_colGold);
+            Type(new Rect(x,y+26,width,26),HeroCombatAndLoadout.GetPassiveShortDescForHero(idx),15,_colMuted,weight:0);
+            y+=73;
+            SalouDifficulty tier=waveManager?waveManager.CurrentDifficulty:SalouDifficulty.TemporadaAlta;
+            bool canChange=waveManager && !waveManager.MatchStarted && !coopManager.IsRemoteClient;
+            Type(new Rect(x,y,width,25),"DIFICULTAD",21,_colSunWhite);
+            Type(new Rect(x,y,width,25),canChange?"":coopManager.IsRemoteClient?"La elige el anfitrión":"En partida",14,_colMuted,TextAnchor.MiddleRight,0);
+            y+=33;
+            for(int i=0;i<3;i++)
+            {
+                var t=(SalouDifficulty)i;
+                Rect b=new Rect(x+i*(width+8)/3,y,(width-16)/3,43);
+                if(MenuButton(b,SalouDifficultyRules.GetProfile(t).DisplayName,false,tier==t,17)&&canChange)
+                    waveManager.SetDifficulty(t);
+            }
+            var prof=SalouDifficultyRules.GetProfile(tier);
+            string difficulty=tier==SalouDifficulty.Turista?"Fácil":tier==SalouDifficulty.AgostoSalou?"Difícil":"Normal";
+            Type(new Rect(x,y+49,width,26),$"{difficulty}    /    {prof.RiftHealth} puntos de fisura    /    {prof.StartingGold} de oro",15,_colMuted,weight:0);
+            y+=99;
+            bool started=waveManager && waveManager.MatchStarted;
+            string start=started?"CONTINUAR":coopManager.IsInRoom?"EMPEZAR EN EQUIPO":"JUGAR EN SOLITARIO";
+            if(MenuButton(new Rect(x,y,width,56),start,true,size:24))SetLobbyOpen(false);
+            y+=67;
+            string room=coopManager.IsInRoom?$"SALA {coopManager.RoomCode}    ·    {coopManager.ConnectedPlayerCount} / 4":"COOPERATIVO    ·    2 – 4 JUGADORES";
+            if(MenuButton(new Rect(x,y,width,49),room)) { _showRooms=true; TriggerRefreshRooms(); }
+            if(narrow)
+            {
+                Type(new Rect(x,y+72,width,28),"TU NOMBRE",17,_teal);
+                NameField(new Rect(x,y+99,width,42));
+            }
+            else
+            {
+                float center=w*PreviewViewportX;
+                if(ShowPreview)
+                {
+                    var dragZone=new Rect(x+width+20,75,w-width-x-20,h-148);
+                    var e=Event.current;
+                    if(e.type==EventType.MouseDrag && dragZone.Contains(e.mousePosition)) _showcase.Turn(e.delta.x);
+                    Type(new Rect(center-240,h-90,480,53),_heroLabels[idx].ToUpperInvariant(),43,_colSunWhite,TextAnchor.MiddleCenter,2);
+                    Type(new Rect(center-240,h-38,480,25),"ARRASTRA PARA GIRAR",15,_teal,TextAnchor.MiddleCenter);
+                }
+                else if(started) DrawRunSummary(center,h*.5f);
+            }
+        }
 
-            // Header Title + Server Status Badge (Costa Dorada Arcade Main Menu!)
-            float badgeW = compact ? 186f : 254f;
-            Rect titleRect = new Rect(modal.x + pad, curY, Mathf.Max(160f, innerW - badgeW - 10f), compactH ? 22f : 25f);
-            _titleStyle.fontSize = compact || compactH ? 15 : 20;
-            GUI.Label(titleRect, compact ? "ORCOS 4 · PORT DE SALOU" : "ORCS MUST DIE! IN SALOU", _titleStyle);
-            GUI.Label(new Rect(modal.x + pad, curY + (compactH ? 20f : 23f), titleRect.width, 16f), "Defiende La Terrassa del Nàutic · Solo o Co-Op hasta 4 jugadores", _mutedStyle);
+        private int _heroSlot => Array.IndexOf(_heroDisplayOrder,_selectedHeroIndex);
 
-            Rect badgeRect = new Rect(modal.xMax - pad - badgeW, curY + 5f, badgeW, compactH ? 24f : 26f);
-            DrawBorderedBox(badgeRect, _colPanelBg, _colEmerald, 1f);
-            GUI.Label(badgeRect, compact ? "● CC Studio LIVE" : "● Servidor CC Studio (LIVE)", _statusBadgeStyle);
-
-            curY += compactH ? 39f : 43f;
-            DrawSolidRect(new Rect(modal.x + pad, curY, innerW, 1f), new Color(0f, 0.71f, 0.85f, 0.35f));
-            curY += compactH ? 6f : 8f;
-
-            // Identity & 3D Portrait Hero Selector Strip + Selected Hero Passive Banner
-            float passiveStripH = 19f;
-            float identityH = (compact || compactH) ? 104f : 122f;
-            Rect identityBox = new Rect(modal.x + pad, curY, innerW, identityH);
-            DrawBorderedBox(identityBox, _colPanelBg, new Color(0f, 0.71f, 0.85f, 0.45f), 1f);
-
-            float nameFieldW = compact ? Mathf.Clamp(innerW * 0.22f, 112f, 166f) : 186f;
-            GUI.Label(new Rect(identityBox.x + 12f, identityBox.y + 5f, nameFieldW, 16f), "TU NOMBRE", _sectionHeaderStyle);
+        private void NameField(Rect rect)
+        {
             GUI.SetNextControlName("CoopPlayerName");
-            float inputH = (compact || compactH) ? 28f : 32f;
-            _playerNameInput = GUI.TextField(new Rect(identityBox.x + 12f, identityBox.y + 23f, nameFieldW, inputH), _playerNameInput, 18, _inputStyle);
-            GUI.Label(new Rect(identityBox.x + 12f, identityBox.y + 25f + inputH, nameFieldW, 24f), "Pulsa un héroe para oír su intro", _mutedStyle);
-            if (coopManager != null)
-            {
-                coopManager.LocalPlayerName = _playerNameInput;
-            }
-
-            float heroAreaX = identityBox.x + 22f + nameFieldW;
-            float heroAreaW = Mathf.Max(200f, identityBox.width - (heroAreaX - identityBox.x) - 12f);
-            GUI.Label(new Rect(heroAreaX, identityBox.y + 5f, heroAreaW, 16f), "ELIGE TU HÉROE", _sectionHeaderStyle);
-
-            float btnGap = compact ? 5f : 8f;
-            float heroCardW = (heroAreaW - btnGap * (_heroDisplayOrder.Length - 1)) / _heroDisplayOrder.Length;
-            float heroCardTop = identityBox.y + 23f;
-            float heroCardH = identityH - 23f - passiveStripH - 7f;
-            _buttonTextStyle.fontSize = compact ? 11 : 12;
-            _buttonGoldTextStyle.fontSize = compact ? 11 : 12;
-            for (int slot = 0; slot < _heroDisplayOrder.Length; slot++)
-            {
-                int heroIdx = _heroDisplayOrder[slot];
-                Rect hRect = new Rect(heroAreaX + slot * (heroCardW + btnGap), heroCardTop, heroCardW, heroCardH);
-                if (DrawHeroPortraitCard(hRect, heroIdx, heroIdx == _selectedHeroIndex, compact || compactH))
-                {
-                    SelectHero(heroIdx, true);
-                }
-            }
-
-            // Selected Hero Unique Passive Strip cleanly tucked at the bottom of the Hero card panel
-            int safeHeroIdx = Mathf.Clamp(_selectedHeroIndex, 0, _heroLabels.Length - 1);
-            Rect passiveRect = new Rect(identityBox.x + 10f, identityBox.yMax - passiveStripH - 4f, identityBox.width - 20f, passiveStripH);
-            DrawSolidRect(passiveRect, new Color(0.01f, 0.06f, 0.13f, 0.88f));
-            DrawSolidRect(new Rect(passiveRect.x, passiveRect.y, 3f, passiveRect.height), _colGold);
-            _passiveStyle.fontSize = compact ? 10 : 11;
-            GUI.Label(
-                new Rect(passiveRect.x + 8f, passiveRect.y, passiveRect.width - 12f, passiveRect.height),
-                $"PASIVA · {_heroLabels[safeHeroIdx].ToUpperInvariant()}: {HeroCombatAndLoadout.GetPassiveNameForHero(safeHeroIdx)} · {HeroCombatAndLoadout.GetPassiveShortDescForHero(safeHeroIdx)}",
-                _passiveStyle);
-
-            curY += identityH + (compactH ? 6f : 8f);
-
-            // Sleek Compact DIFICULTAD 3-Button Selector Bar
-            float diffBarH = compactH ? 32f : 36f;
-            Rect diffRect = new Rect(modal.x + pad, curY, innerW, diffBarH);
-            DrawDifficultySelectorBar(diffRect, compact, compactH);
-            curY += diffBarH + (compactH ? 6f : 8f);
-
-            // Main Two-Column Body + Compact Audio Options Bar
-            float audioBarH = compactH ? 32f : 36f;
-            float footerH = compactH ? 22f : 24f;
-            float bottomChrome = audioBarH + footerH + (compactH ? 14f : 18f);
-            float bodyH = Mathf.Max(140f, modal.yMax - curY - bottomChrome);
-            float colGap = compact ? 10f : 14f;
-            float leftW = innerW * 0.46f;
-            float rightW = innerW - leftW - colGap;
-
-            Rect leftCol = new Rect(modal.x + pad, curY, leftW, bodyH);
-            Rect rightCol = new Rect(leftCol.xMax + colGap, curY, rightW, bodyH);
-
-            DrawLeftColumn(leftCol, compactH);
-            DrawRightColumn(rightCol, compactH);
-
-            // Audio Options Strip (Live Music Volume + Voices/SFX Volume + Mute)
-            Rect audioRect = new Rect(modal.x + pad, leftCol.yMax + (compactH ? 5f : 7f), innerW, audioBarH);
-            DrawAudioOptionsBar(audioRect, compact);
-
-            // Footer Status Strip
-            Rect footerRect = new Rect(modal.x + pad, modal.yMax - footerH - 4f, innerW, footerH);
-            DrawSolidRect(footerRect, new Color(0.01f, 0.06f, 0.12f, 0.85f));
-            string statusLine = !string.IsNullOrEmpty(_feedbackText) ? _feedbackText : coopManager.LastStatusMessage;
-            _footerStyle.normal.textColor = !string.IsNullOrEmpty(_feedbackText) ? _feedbackColor : _colMuted;
-            GUI.Label(new Rect(footerRect.x + 10f, footerRect.y, footerRect.width - 216f, footerRect.height), statusLine, _footerStyle);
-            GUI.Label(new Rect(footerRect.xMax - 204f, footerRect.y, 198f, footerRect.height), "[L] Sala Co-Op · [O] Audio", _mutedStyle);
+            _playerNameInput=GUI.TextField(rect,_playerNameInput,18,_inputStyle);
+            coopManager.LocalPlayerName=_playerNameInput;
         }
 
-        private void DrawDifficultySelectorBar(Rect area, bool compact, bool compactH)
+        private bool _joinTab;
+        private void DrawRooms(float w,float h,bool narrow)
         {
-            DrawBorderedBox(area, _colPanelBg, new Color(1.00f, 0.84f, 0.36f, 0.42f), 1f);
-
-            SalouDifficulty activeDiff = waveManager != null
-                ? waveManager.CurrentDifficulty
-                : SalouDifficulty.TemporadaAlta;
-            bool matchStarted = waveManager != null && waveManager.MatchStarted;
-            bool isRemoteClient = coopManager != null && coopManager.IsRemoteClient;
-            bool canChange = waveManager != null && !matchStarted && !isRemoteClient;
-
-            float pad = compact ? 8f : 10f;
-            float labelW = compact ? 80f : 96f;
-            float summaryW = compact ? 168f : 210f;
-            float gap = compact ? 5f : 7f;
-
-            GUI.Label(new Rect(area.x + pad, area.y, labelW, area.height), "DIFICULTAD", _sectionHeaderStyle);
-
-            float btnStartX = area.x + pad + labelW + gap;
-            float btnsTotalW = Mathf.Max(180f, area.width - pad * 2f - labelW - summaryW - gap * 2f);
-            float btnW = (btnsTotalW - gap * 2f) / 3f;
-            float btnH = area.height - (compactH ? 6f : 8f);
-            float btnY = area.y + (area.height - btnH) * 0.5f;
-
-            SalouDifficulty hoveredOrActive = activeDiff;
-            int prevBtnFont = _buttonTextStyle.fontSize;
-            int prevGoldFont = _buttonGoldTextStyle.fontSize;
-            _buttonTextStyle.fontSize = compact || compactH ? 10 : 11;
-            _buttonGoldTextStyle.fontSize = compact || compactH ? 10 : 11;
-
-            for (int i = 0; i < 3; i++)
+            float width=narrow?520:918;
+            float x=(w-width)/2,y=(h-566)/2;
+            Type(new Rect(x,y,width-195,54),"COOPERATIVO",44,_colSunWhite,weight:2);
+            if(MenuButton(new Rect(x+width-172,y+6,172,42),"VOLVER A HÉROES",size:17))
+            { _showRooms=false; _isTypingInTextField=false;GUI.FocusControl(null); }
+            y+=72;
+            Type(new Rect(x,y,120,40),"TU NOMBRE",18,_teal);
+            NameField(new Rect(x+110,y,Mathf.Min(width-126,270),40));
+            if(!narrow)
+                Type(new Rect(x+394,y,width-394,40),$"{_heroLabels[_selectedHeroIndex]}    /    {SalouDifficultyRules.GetProfile(waveManager.CurrentDifficulty).DisplayName}",17,_colGold,TextAnchor.MiddleRight);
+            y+=58;
+            if(narrow)
             {
-                SalouDifficulty tier = (SalouDifficulty)i;
-                SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(tier);
-                Rect bRect = new Rect(btnStartX + i * (btnW + gap), btnY, btnW, btnH);
-                bool isSelected = tier == activeDiff;
-                bool isHover = bRect.Contains(Event.current.mousePosition);
-                if (isHover)
-                {
-                    hoveredOrActive = tier;
-                }
-
-                Color accent = GetDifficultyAccentColor(tier);
-                Color bg;
-                Color border;
-                bool darkText = false;
-
-                if (isSelected)
-                {
-                    if (tier == SalouDifficulty.TemporadaAlta)
-                    {
-                        bg = canChange ? _colGold : new Color(0.70f, 0.58f, 0.25f, 0.92f);
-                        border = _colSunWhite;
-                        darkText = true;
-                    }
-                    else
-                    {
-                        bg = canChange
-                            ? Color.Lerp(new Color(0.05f, 0.14f, 0.22f, 0.96f), accent, 0.42f)
-                            : Color.Lerp(new Color(0.05f, 0.10f, 0.16f, 0.90f), accent, 0.26f);
-                        border = accent;
-                    }
-                }
-                else
-                {
-                    bg = canChange
-                        ? new Color(0.03f, 0.11f, 0.20f, 0.92f)
-                        : new Color(0.02f, 0.07f, 0.13f, 0.72f);
-                    border = canChange
-                        ? new Color(accent.r, accent.g, accent.b, 0.48f)
-                        : new Color(0.35f, 0.45f, 0.55f, 0.35f);
-                }
-
-                string btnText = compact && tier == SalouDifficulty.AgostoSalou ? "AGOSTO SALOU" : prof.DisplayName;
-                if (DrawActionButton(bRect, btnText, bg, border, darkText))
-                {
-                    if (canChange)
-                    {
-                        waveManager.SetDifficulty(tier);
-                        SetFeedback($"Dificultad: {prof.DisplayName} ({prof.ShortSummary})", accent);
-                    }
-                    else if (matchStarted)
-                    {
-                        SetFeedback("Dificultad bloqueada en partida (reinicia con [R] para cambiar).", _colMuted);
-                    }
-                    else if (isRemoteClient)
-                    {
-                        SetFeedback("Solo el Host puede cambiar la dificultad de la sala.", _colMuted);
-                    }
-                }
+                if(MenuButton(new Rect(x,y,254,45),coopManager.IsInRoom?"MI SALA":"CREAR SALA",false,!_joinTab))_joinTab=false;
+                if(MenuButton(new Rect(x+266,y,254,45),"UNIRSE",false,_joinTab))_joinTab=true;
+                y+=57;
+                var column=new Rect(x,y,width,351);
+                if(_joinTab)DrawRightColumn(column,false);else DrawLeftColumn(column,false);
             }
-
-            _buttonTextStyle.fontSize = prevBtnFont;
-            _buttonGoldTextStyle.fontSize = prevGoldFont;
-
-            // Live Summary Tooltip Pill (updates live when hovering any difficulty tier!)
-            SalouDifficultyProfile shownProf = SalouDifficultyRules.GetProfile(hoveredOrActive);
-            Color shownAccent = GetDifficultyAccentColor(hoveredOrActive);
-            Rect sumRect = new Rect(area.xMax - pad - summaryW, btnY, summaryW, btnH);
-            DrawBorderedBox(sumRect, new Color(0.01f, 0.06f, 0.12f, 0.90f), new Color(shownAccent.r, shownAccent.g, shownAccent.b, 0.65f), 1f);
-            _summaryStyle.fontSize = compact || compactH ? 10 : 11;
-            _summaryStyle.normal.textColor = shownAccent;
-            GUI.Label(sumRect, shownProf.ShortSummary, _summaryStyle);
+            else
+            {
+                DrawLeftColumn(new Rect(x,y,427,360),false);
+                DrawRightColumn(new Rect(x+441,y,477,360),false);
+            }
+            y+=374;
+            string feedback=string.IsNullOrEmpty(_feedbackText)?coopManager.LastStatusMessage:_feedbackText;
+            _footerStyle.font=_bodyFont;
+            _footerStyle.fontSize=15;
+            _footerStyle.normal.textColor=string.IsNullOrEmpty(_feedbackText)?_colMuted:_feedbackColor;
+            GUI.Label(new Rect(x,y,width,56),feedback,_footerStyle);
         }
 
-        private Color GetDifficultyAccentColor(SalouDifficulty diff)
+        private void DrawSettings(float w,float h)
         {
-            switch (diff)
+            float width=Mathf.Min(610,w-60);
+            float x=(w-width)*.5f,y=(h-410)*.5f;
+            Panel(new Rect(x-22,y-18,width+44,455),_ink,18);
+            Type(new Rect(x,y,width,52),"OPCIONES",42,_colSunWhite,weight:2);
+            if(MenuButton(new Rect(x+width-122,y+5,122,44),"VOLVER")) { _showOptions=false; GUI.FocusControl(null); }
+            y+=76;
+            Type(new Rect(x,y,120,42),"TU NOMBRE",17,_teal);
+            NameField(new Rect(x+124,y,width-124,42));
+            y+=66;
+            if(!audioSettings)return;
+            Slider("Volumen general",audioSettings.masterVolume,audioSettings.SetMasterVolume);
+            Slider("Música",audioSettings.musicVolume,audioSettings.SetMusicVolume);
+            Slider("Voces y efectos",audioSettings.sfxVolume,audioSettings.SetSfxVolume);
+            if(MenuButton(new Rect(x,y+12,width,51),audioSettings.allMuted?"ACTIVAR SONIDO":"SILENCIAR TODO",false,audioSettings.allMuted))
+                audioSettings.SetAllMuted(!audioSettings.allMuted);
+            void Slider(string label,float value,Action<float> apply)
             {
-                case SalouDifficulty.Turista:
-                    return _colEmerald;
-                case SalouDifficulty.AgostoSalou:
-                    return _colCoral;
-                case SalouDifficulty.TemporadaAlta:
-                default:
-                    return _colGold;
+                Type(new Rect(x,y,width,24),label,17,_colSunWhite,weight:0);
+                Type(new Rect(x,y,width,24),Mathf.RoundToInt(value*100)+" %",18,_teal,TextAnchor.MiddleRight);
+                Rect r=new Rect(x,y+28,width,26);
+                var e=Event.current;
+                int id=GUIUtility.GetControlID(FocusType.Passive,r);
+                float next=value;
+                if(e.type==EventType.MouseDown && e.button==0 && r.Contains(e.mousePosition))
+                {
+                    GUIUtility.hotControl=id;
+                    GUI.FocusControl(null);
+                }
+                if(GUIUtility.hotControl==id && (e.type==EventType.MouseDown || e.type==EventType.MouseDrag || e.type==EventType.MouseUp))
+                {
+                    next=Mathf.Clamp01((e.mousePosition.x-r.x)/r.width);
+                    if(e.type==EventType.MouseUp) GUIUtility.hotControl=0;
+                    e.Use();
+                }
+                Panel(new Rect(x,y+37,width,7),_deck,3f);
+                Panel(new Rect(x,y+37,Mathf.Max(1,width*value),7),_teal,3f);
+                Panel(new Rect(x+width*value-9,y+31,18,18),_colSunWhite,9);
+                if(!Mathf.Approximately(value,next))apply(next);
+                y+=67;
             }
         }
 
-        private void DrawAudioOptionsBar(Rect area, bool compact)
+        private bool DrawHeroPortraitCard(Rect r,int heroIdx,bool selected,bool compact)
         {
-            DrawBorderedBox(area, _colPanelBg, new Color(0.00f, 0.71f, 0.85f, 0.42f), 1f);
-            if (audioSettings == null) audioSettings = FindAnyObjectByType<SalouAudioSettings>();
-            if (audioSettings == null) return;
-
-            float pad = 10f;
-            float muteW = compact ? 86f : 112f;
-            float usableW = area.width - pad * 3f - muteW;
-            float halfW = (usableW - 14f) * 0.5f;
-            float labelW = compact ? 74f : 96f;
-            float pctW = 36f;
-
-            // Left: Music Volume Slider
-            float x1 = area.x + pad;
-            float y = area.y + (area.height - 20f) * 0.5f;
-            GUI.Label(new Rect(x1, y, labelW, 20f), compact ? "MÚSICA" : "VOL. MÚSICA", _sectionHeaderStyle);
-            float slider1W = Mathf.Max(48f, halfW - labelW - pctW - 8f);
-            float newMusic = GUI.HorizontalSlider(new Rect(x1 + labelW, y + 4f, slider1W, 16f), audioSettings.musicVolume, 0f, 1f);
-            if (!Mathf.Approximately(newMusic, audioSettings.musicVolume))
-            {
-                audioSettings.SetMusicVolume(newMusic);
-            }
-            GUI.Label(new Rect(x1 + labelW + slider1W + 4f, y, pctW, 20f), $"{Mathf.RoundToInt(audioSettings.musicVolume * 100f)}%", _mutedStyle);
-
-            // Middle: Voices & SFX Volume Slider
-            float x2 = x1 + halfW + 14f;
-            GUI.Label(new Rect(x2, y, labelW, 20f), compact ? "VOCES" : "VOCES / SFX", _sectionHeaderStyle);
-            float slider2W = Mathf.Max(48f, halfW - labelW - pctW - 8f);
-            float newSfx = GUI.HorizontalSlider(new Rect(x2 + labelW, y + 4f, slider2W, 16f), audioSettings.sfxVolume, 0f, 1f);
-            if (!Mathf.Approximately(newSfx, audioSettings.sfxVolume))
-            {
-                audioSettings.SetSfxVolume(newSfx);
-            }
-            GUI.Label(new Rect(x2 + labelW + slider2W + 4f, y, pctW, 20f), $"{Mathf.RoundToInt(audioSettings.sfxVolume * 100f)}%", _mutedStyle);
-
-            // Right: Mute All toggle button
-            Rect muteBtn = new Rect(area.xMax - pad - muteW, area.y + 4f, muteW, area.height - 8f);
-            bool muted = audioSettings.allMuted;
-            string muteTxt = muted ? "AUDIO: OFF" : "AUDIO: ON";
-            Color mBg = muted ? new Color(0.50f, 0.12f, 0.14f, 0.95f) : new Color(0.08f, 0.30f, 0.22f, 0.95f);
-            Color mBdr = muted ? _colCoral : _colEmerald;
-            if (DrawActionButton(muteBtn, muteTxt, mBg, mBdr, false))
-            {
-                audioSettings.SetAllMuted(!muted);
-            }
+            bool over=r.Contains(Event.current.mousePosition);
+            Panel(r,selected?_colGold:over?_teal:_line,9);
+            float stroke=selected?2.5f:1f;
+            Panel(new Rect(r.x+stroke,r.y+stroke,r.width-2*stroke,r.height-2*stroke),selected?
+                new Color(.21f,.197f,.14f):_deck,8);
+            float s=Mathf.Min(r.width-13,76);
+            var portrait=new Rect(r.center.x-s*.5f,r.y+7,s,s);
+            if(_heroPortraits[heroIdx])GUI.DrawTexture(portrait,_heroPortraits[heroIdx],ScaleMode.ScaleToFit,true);
+            var color=GUI.color;
+            GUI.color=selected?_colGold:_line;
+            GUI.DrawTexture(portrait,_circleRingTex);
+            GUI.color=color;
+            Type(new Rect(r.x,r.yMax-31,r.width,25),_heroLabels[heroIdx],18,selected?_colGold:_colSunWhite,TextAnchor.MiddleCenter);
+            return GUI.Button(r,GUIContent.none,GUIStyle.none);
         }
 
         private void DrawLeftColumn(Rect area, bool compactH)
@@ -803,7 +809,7 @@ namespace Orcos4.Multiplayer
 
             if (!coopManager.IsInRoom)
             {
-                GUI.Label(new Rect(area.x + pad, y, w, 18f), "CREAR NUEVA SALA CO-OP", _sectionHeaderStyle);
+                GUI.Label(new Rect(area.x + pad, y, w, 18f), "CREAR UNA SALA", _sectionHeaderStyle);
                 y += 20f;
 
                 GUI.Label(new Rect(area.x + pad, y, w, 16f), "Nombre de la sala:", _mutedStyle);
@@ -815,7 +821,7 @@ namespace Orcos4.Multiplayer
                 y += fieldH + (compactH ? 7f : 9f);
 
                 float createH = compactH ? 34f : 38f;
-                string createLabel = coopManager.IsBusy ? "CONECTANDO..." : "CREAR SALA (HOST)";
+                string createLabel = coopManager.IsBusy ? "CONECTANDO..." : "CREAR SALA";
                 if (DrawActionButton(new Rect(area.x + pad, y, w, createH), createLabel, _colGold, _colSunWhite, true))
                 {
                     if (!coopManager.IsBusy)
@@ -852,8 +858,7 @@ namespace Orcos4.Multiplayer
                 {
                     GUI.Label(
                         new Rect(area.x + pad, y, w, remH),
-                        "• La partida no empieza hasta elegir héroe, dificultad y pulsar Empezar.\n" +
-                        "• En Co-Op los enemigos escalan cantidad y vida de forma equilibrada (1–4 jug.).",
+                        "Pasa el código de la sala a tus amigos. Cuando estéis dentro, elegid héroe y pulsad Empezar.\n\nCada jugador añade otra tanda de enemigos.",
                         _mutedStyle);
                 }
             }
@@ -959,7 +964,7 @@ namespace Orcos4.Multiplayer
             y += compactH ? 6f : 8f;
 
             // Live Open Rooms Header + Refresh button
-            GUI.Label(new Rect(area.x + pad, y + 2f, w - 118f, 22f), "SALAS ABIERTAS EN VIVO", _sectionHeaderStyle);
+            GUI.Label(new Rect(area.x + pad, y + 2f, w - 118f, 22f), "SALAS ABIERTAS", _sectionHeaderStyle);
             string refreshLabel = _isLoadingRooms ? "..." : "ACTUALIZAR";
             if (DrawActionButton(new Rect(area.x + pad + w - 110f, y, 110f, 26f), refreshLabel, new Color(0.07f, 0.22f, 0.35f, 0.95f), _colTurquoise, false))
             {
@@ -1034,8 +1039,9 @@ namespace Orcos4.Multiplayer
             {
                 if (ok)
                 {
+                    _joinTab = false;
                     _joinCodeInput = msg;
-                    SetFeedback($"¡Conectado a sala {msg}! Pulsa VOLVER AL JUEGO [L].", _colEmerald);
+                    SetFeedback($"Estás en la sala {msg}. Elige a tu héroe y pulsa Empezar.", _colEmerald);
                     TriggerRefreshRooms();
                 }
                 else
@@ -1057,52 +1063,6 @@ namespace Orcos4.Multiplayer
         {
             DrawSolidRect(new Rect(rect.x - thickness, rect.y - thickness, rect.width + thickness * 2f, rect.height + thickness * 2f), border);
             DrawSolidRect(rect, fill);
-        }
-
-        private bool DrawHeroPortraitCard(Rect rect, int heroIdx, bool selected, bool compact)
-        {
-            bool hover = rect.Contains(Event.current.mousePosition);
-            Color bg = selected
-                ? new Color(0.24f, 0.16f, 0.04f, 0.96f)
-                : (hover ? new Color(0.08f, 0.22f, 0.36f, 0.96f) : new Color(0.04f, 0.13f, 0.23f, 0.95f));
-            Color border = selected ? _colGold : (hover ? _colSunWhite : _colTurquoise);
-
-            DrawBorderedBox(rect, bg, border, selected ? 2f : 1.2f);
-            if (selected)
-            {
-                DrawSolidRect(new Rect(rect.x, rect.y, rect.width, 3f), _colGold);
-            }
-
-            float imgSz = compact
-                ? Mathf.Clamp(rect.height - 24f, 22f, 28f)
-                : Mathf.Clamp(rect.height - 34f, 28f, 36f);
-            Rect avaRect = new Rect(rect.x + (rect.width - imgSz) * 0.5f, rect.y + 4f, imgSz, imgSz);
-            Texture2D tex = heroIdx >= 0 && heroIdx < _heroPortraits.Length ? _heroPortraits[heroIdx] : null;
-            if (tex != null)
-            {
-                Color prev = GUI.color;
-                GUI.color = Color.white;
-                GUI.DrawTexture(avaRect, tex, ScaleMode.ScaleToFit, true);
-                if (_circleRingTex != null)
-                {
-                    GUI.color = selected ? _colGold : _colTurquoise;
-                    GUI.DrawTexture(avaRect, _circleRingTex);
-                }
-                GUI.color = prev;
-            }
-
-            Color prevName = _buttonTextStyle.normal.textColor;
-            _buttonTextStyle.normal.textColor = selected ? _colGold : _colSunWhite;
-            GUI.Label(new Rect(rect.x + 2f, avaRect.yMax + 1f, rect.width - 4f, 15f), _heroLabels[heroIdx], _buttonTextStyle);
-            _buttonTextStyle.normal.textColor = prevName;
-
-            if (!compact && rect.height >= 64f && heroIdx >= 0 && heroIdx < _heroRoles.Length)
-            {
-                _heroRoleStyle.normal.textColor = selected ? _colSunWhite : _colMuted;
-                GUI.Label(new Rect(rect.x + 2f, rect.yMax - 14f, rect.width - 4f, 13f), _heroRoles[heroIdx], _heroRoleStyle);
-            }
-
-            return GUI.Button(rect, GUIContent.none, GUIStyle.none);
         }
 
         private static Texture2D CreateCircleRingTex(int size)

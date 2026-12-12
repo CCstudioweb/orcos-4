@@ -18,8 +18,9 @@ namespace Orcos4.Gameplay
         [Range(0f, 1f)] public float sfxVolume = 0.95f;
         public bool allMuted;
 
-        public float EffectiveMusicVolume => allMuted ? 0f : Mathf.Clamp01(musicVolume) * Mathf.Clamp01(masterVolume);
-        public float EffectiveSfxVolume => allMuted ? 0f : Mathf.Clamp01(sfxVolume) * Mathf.Clamp01(masterVolume);
+        // AudioListener already applies the master gain once to the final mix.
+        public float EffectiveMusicVolume => allMuted ? 0f : Mathf.Clamp01(musicVolume);
+        public float EffectiveSfxVolume => allMuted ? 0f : Mathf.Clamp01(sfxVolume);
 
         private void Awake()
         {
