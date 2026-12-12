@@ -44,6 +44,9 @@ namespace Orcos4.Gameplay
         private bool _pivotInitialized;
         private bool _cursorLocked;
         private float _shakeTrauma;
+        private float _recoilPitchOffset;
+        private float _recoilFovOffset;
+        private float _baseFov = 62f;
         private float _clearFraction = 1f;
         private readonly RaycastHit[] _hits = new RaycastHit[32];
         private Camera _camera;
@@ -55,6 +58,7 @@ namespace Orcos4.Gameplay
         private void Start()
         {
             _camera = GetComponent<Camera>();
+            if (_camera != null) _baseFov = _camera.fieldOfView;
             _coop = FindAnyObjectByType<SalouCoopManager>();
             _currentDistance = distance;
             TryAutoFindTarget();
@@ -112,6 +116,12 @@ namespace Orcos4.Gameplay
         public void AddShake(float amount)
         {
             _shakeTrauma = Mathf.Clamp01(_shakeTrauma + amount);
+        }
+
+        public void AddRecoilKick(float kickDegrees = 1.6f, float fovPunch = 1.8f)
+        {
+            _recoilPitchOffset = Mathf.Clamp(_recoilPitchOffset + kickDegrees, -10f, 10f);
+            _recoilFovOffset = Mathf.Clamp(_recoilFovOffset + fovPunch, -6f, 8f);
         }
 
         public void AddTouchLookDelta(Vector2 delta)
@@ -252,7 +262,28 @@ namespace Orcos4.Gameplay
                 _smoothedPivot = Vector3.Lerp(_smoothedPivot, desiredPivot, 1f - Mathf.Exp(-followSmooth * dt));
             }
 
-            Quaternion orbitRot = Quaternion.Euler(_pitch, _yaw, 0f);
+            // Smooth exponential decay of tactile weapon recoil kick & FOV punch
+            if (Mathf.Abs(_recoilPitchOffset) > 0.001f)
+            {
+                _recoilPitchOffset = Mathf.Lerp(_recoilPitchOffset, 0f, 1f - Mathf.Exp(-14f * dt));
+                if (Mathf.Abs(_recoilPitchOffset) < 0.005f) _recoilPitchOffset = 0f;
+            }
+            if (Mathf.Abs(_recoilFovOffset) > 0.001f)
+            {
+                _recoilFovOffset = Mathf.Lerp(_recoilFovOffset, 0f, 1f - Mathf.Exp(-12f * dt));
+                if (Mathf.Abs(_recoilFovOffset) < 0.005f) _recoilFovOffset = 0f;
+            }
+            if (_camera != null)
+            {
+                float targetFov = _baseFov + _recoilFovOffset;
+                if (Mathf.Abs(_camera.fieldOfView - targetFov) > 0.005f)
+                {
+                    _camera.fieldOfView = targetFov;
+                }
+            }
+
+            float effectivePitch = Mathf.Clamp(_pitch - _recoilPitchOffset, minPitch - 8f, maxPitch + 8f);
+            Quaternion orbitRot = Quaternion.Euler(effectivePitch, _yaw, 0f);
             _currentDistance = Mathf.Lerp(_currentDistance, distance, 1f - Mathf.Exp(-15f * dt));
             Vector3 end = _smoothedPivot + orbitRot * (shoulderOffset - Vector3.forward * _currentDistance);
 

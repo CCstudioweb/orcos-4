@@ -8,7 +8,7 @@ namespace Orcos4.Gameplay
     /// Orcs Must Die! Trap Placement Controller:
     /// - Keys 6-9 (or B) enter/select Trap Placement Mode with a 1.5m grid-snapping green/red translucent ghost preview.
     /// - Key V rotates 90 degrees (aim Spring Trap arrow straight into the Salou sea!).
-    /// - LMB places trap (deducts Oro), RMB or B exits to Combat Mode, X sells aimed trap for 75% refund!
+    /// - LMB places trap (deducts Oro, enforces Barricade cap), RMB or B exits to Combat Mode, X sells aimed trap (100% Prep / 50%xHP Wave)!
     /// </summary>
     public class TrapPlacerController : MonoBehaviour
     {
@@ -48,10 +48,44 @@ namespace Orcos4.Gameplay
         private float _lastPathCheckYaw = -999f;
         private bool _lastPathCheckValid = true;
         private bool _blockedAllPaths;
+        private int _activeBarricadeCount;
+        private float _barricadeCountRefreshTimer;
+        private bool _barricadeCapReached;
 
         public bool IsInPlacementMode => _inPlacementMode;
         public int SelectedSlot => _selectedSlot;
         public TrapBase AimedSellTrap => _aimedSellTrap;
+        public int ActiveBarricadeCount => _activeBarricadeCount;
+        public int MaxBarricadeCount => waveManager != null ? waveManager.MaxBarricadesAllowed : 6;
+
+        public int RefreshBarricadeCount()
+        {
+            BarricadeTrap[] barricades = FindObjectsByType<BarricadeTrap>();
+            int count = 0;
+            for (int i = 0; i < barricades.Length; i++)
+            {
+                BarricadeTrap b = barricades[i];
+                if (b != null && !b.IsDestroyed && !b.isSampleTrap)
+                {
+                    count++;
+                }
+            }
+            _activeBarricadeCount = count;
+            _barricadeCountRefreshTimer = 0.25f;
+            return count;
+        }
+
+        private static int GetDefaultTrapCost(int slot)
+        {
+            switch (slot)
+            {
+                case 0: return 100; // Barricada
+                case 1: return 150; // Pinchos
+                case 2: return 325; // Muelle
+                case 3: return 125; // Alquitrán
+                default: return 100;
+            }
+        }
 
         public GameObject GetTrapPrefab(int slot)
         {
@@ -67,17 +101,16 @@ namespace Orcos4.Gameplay
 
         public int GetTrapCost(int slot)
         {
+            int defaultCost = GetDefaultTrapCost(slot);
             GameObject pf = GetTrapPrefab(slot);
             var trap = pf != null ? pf.GetComponent<TrapBase>() : null;
-            if (trap != null) return trap.goldCost;
-            switch (slot)
+            if (trap != null)
             {
-                case 0: return 100;
-                case 1: return 150;
-                case 2: return 200;
-                case 3: return 125;
-                default: return 100;
+                // Upgrade legacy serialized SpringFlip prefab cost (200 -> 325) without touching .prefab YAML
+                if (slot == 2 && trap.goldCost == 200) return defaultCost;
+                if (trap.goldCost > 0) return trap.goldCost;
             }
+            return defaultCost;
         }
 
         public string GetTrapName(int slot)
@@ -109,6 +142,7 @@ namespace Orcos4.Gameplay
             {
                 _coop.OnRemoteTrapPlaceReceived += HandleRemoteTrapPlaced;
             }
+            RefreshBarricadeCount();
         }
 
         private void OnDestroy()
@@ -132,6 +166,7 @@ namespace Orcos4.Gameplay
             GameObject prefab = GetTrapPrefab(slot);
             if (prefab == null) return null;
             if (OverlapsExistingTrap(pos, 1.15f)) return null;
+            if (slot == 0 && RefreshBarricadeCount() >= MaxBarricadeCount) return null;
 
             if (spendGoldOnHost && waveManager != null && (_coop == null || _coop.IsHost))
             {
@@ -153,6 +188,7 @@ namespace Orcos4.Gameplay
             }
             if (slot == 0)
             {
+                RefreshBarricadeCount();
                 if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
                 if (_pathfinder != null) _pathfinder.RefreshBarricadesAndRoutes(true);
             }
@@ -176,6 +212,7 @@ namespace Orcos4.Gameplay
 
             _selectedSlot = slot;
             _inPlacementMode = true;
+            if (slot == 0) RefreshBarricadeCount();
             UpdateGhostShape();
         }
 
@@ -203,6 +240,12 @@ namespace Orcos4.Gameplay
             {
                 if (_ghostRoot != null && _ghostRoot.activeSelf) _ghostRoot.SetActive(false);
                 return;
+            }
+
+            _barricadeCountRefreshTimer -= Time.deltaTime;
+            if (_barricadeCountRefreshTimer <= 0f)
+            {
+                RefreshBarricadeCount();
             }
 
             var kb = Keyboard.current;
@@ -322,10 +365,12 @@ namespace Orcos4.Gameplay
             int cost = GetTrapCost(_selectedSlot);
             bool canAfford = waveManager == null || waveManager.Gold >= cost;
 
-            // Classic Orcs Must Die! Barricade Path Check: allow funneling detours, forbid sealing 100% of paths!
+            // Classic Orcs Must Die! Barricade Path Check + Barricade Cap Check
             _blockedAllPaths = false;
+            _barricadeCapReached = _selectedSlot == 0 && _activeBarricadeCount >= MaxBarricadeCount;
+            bool underBarricadeCap = !_barricadeCapReached;
             bool pathStaysOpen = true;
-            if (_selectedSlot == 0 && flatAndDry && clearOfOtherTraps)
+            if (_selectedSlot == 0 && flatAndDry && clearOfOtherTraps && underBarricadeCap)
             {
                 if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
                 if (_pathfinder != null)
@@ -341,7 +386,7 @@ namespace Orcos4.Gameplay
                 }
             }
 
-            _hasValidPlacement = flatAndDry && clearOfOtherTraps && clearOfHero && canAfford && pathStaysOpen;
+            _hasValidPlacement = flatAndDry && clearOfOtherTraps && clearOfHero && canAfford && pathStaysOpen && underBarricadeCap;
 
             Color tint = _hasValidPlacement
                 ? new Color(0.18f, 0.95f, 0.44f, 0.48f)
@@ -369,6 +414,23 @@ namespace Orcos4.Gameplay
 
         private void TryPlaceSelectedTrap()
         {
+            if (_selectedSlot == 0)
+            {
+                RefreshBarricadeCount();
+                if (_activeBarricadeCount >= MaxBarricadeCount)
+                {
+                    if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                    if (_hud != null)
+                    {
+                        _hud.ShowToast(
+                            $"Límite de Barricadas alcanzado ({ActiveBarricadeCount}/{MaxBarricadeCount})",
+                            new Color(0.96f, 0.28f, 0.24f),
+                            2.2f);
+                    }
+                    return;
+                }
+            }
+
             if (!_hasValidPlacement)
             {
                 if (_blockedAllPaths)
@@ -403,6 +465,7 @@ namespace Orcos4.Gameplay
             }
             if (_selectedSlot == 0)
             {
+                RefreshBarricadeCount();
                 _lastPathCheckYaw = -999f;
                 if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
                 if (_pathfinder != null) _pathfinder.RefreshBarricadesAndRoutes(true);
@@ -445,6 +508,7 @@ namespace Orcos4.Gameplay
 
             if (soldBarricade != null)
             {
+                RefreshBarricadeCount();
                 _lastPathCheckYaw = -999f;
                 if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
                 if (_pathfinder != null) _pathfinder.RefreshBarricadesAndRoutes(true, soldBarricade);

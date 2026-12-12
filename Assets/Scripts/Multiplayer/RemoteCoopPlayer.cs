@@ -174,7 +174,7 @@ namespace Orcos4.Multiplayer
             // Trigger matching Animator attack state
             if (_animator != null)
             {
-                if (fx.weaponIndex == 2)
+                if (fx.weaponIndex == 2 || fx.weaponIndex == 3)
                 {
                     if (_hasTriggerThrust) _animator.SetTrigger(_triggerThrustHash);
                     else if (_hasTriggerAttack) _animator.SetTrigger(_triggerAttackHash);
@@ -197,7 +197,24 @@ namespace Orcos4.Multiplayer
                 ? aimPoint
                 : origin + forward * 2.4f;
 
-            if (fx.weaponIndex == 2)
+            if (fx.weaponIndex == 3)
+            {
+                // Navajilla Salou: razor silver thrust or golden-turquoise shockwave cone
+                Color silver = new Color(0.92f, 0.96f, 1.00f, 1f);
+                Color gold = new Color(1.00f, 0.84f, 0.22f, 1f);
+                Color turquoise = new Color(0.00f, 0.84f, 0.96f, 1f);
+                if (fx.isSecondary)
+                {
+                    GameplayVfx.SpawnSlashArc(origin, forward, 4.6f, 140f, gold);
+                    GameplayVfx.SpawnImpactBurst(origin + forward * 2.0f, gold, turquoise, 12, 8.2f);
+                }
+                else
+                {
+                    GameplayVfx.SpawnSlashArc(origin, forward, 2.5f, 38f, silver);
+                    GameplayVfx.SpawnImpactBurst(origin + forward * 1.8f, silver, Color.white, 7, 6.8f);
+                }
+            }
+            else if (fx.weaponIndex == 2)
             {
                 // Mihail's Giant Cigarette: fiery ember thrust / smoke blast
                 Color ember = new Color(1.00f, 0.44f, 0.10f, 1f);
@@ -310,12 +327,13 @@ namespace Orcos4.Multiplayer
                 return;
             }
 
-            int clampedSlot = ((slot % 3) + 3) % 3;
+            int clampedSlot = ((slot % 4) + 4) % 4;
             GameObject prefab = clampedSlot switch
             {
                 0 => _squadSwitcher.meleeWeaponPrefab,
                 1 => _squadSwitcher.magicWeaponPrefab,
                 2 => _squadSwitcher.giantCigaretteWeaponPrefab,
+                3 => _squadSwitcher.navajillaWeaponPrefab,
                 _ => _squadSwitcher.meleeWeaponPrefab
             };
 
@@ -323,7 +341,8 @@ namespace Orcos4.Multiplayer
             {
                 prefab = _squadSwitcher.meleeWeaponPrefab
                          ?? _squadSwitcher.magicWeaponPrefab
-                         ?? _squadSwitcher.giantCigaretteWeaponPrefab;
+                         ?? _squadSwitcher.giantCigaretteWeaponPrefab
+                         ?? _squadSwitcher.navajillaWeaponPrefab;
             }
 
             _weaponIndex = clampedSlot;

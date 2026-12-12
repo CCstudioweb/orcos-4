@@ -28,7 +28,7 @@ namespace Orcos4.Gameplay
         public GameObject orcBrutePrefab;
 
         [Header("Match Rules")]
-        public int startingGold = 700;
+        public int startingGold = 550;
         public int maxRiftHealth = 20;
         public float allReadyCountdownSeconds = 3f;
         public float partialReadyCountdownSeconds = 20f;
@@ -61,7 +61,11 @@ namespace Orcos4.Gameplay
         {
             public GameObject Prefab;
             public int SpawnPortalIndex; // 0 = Barco DORIMAR / Gasolinera, 1 = Plataformas Jet Ski Tours (Wave 2+)
+            public bool IsBoss;
         }
+
+        private SalouDifficulty _currentDifficulty = SalouDifficulty.TemporadaAlta;
+        private HeroSquadSwitcher _squadSwitcher;
 
         private readonly Queue<SpawnOrder> _spawnQueue = new Queue<SpawnOrder>();
         private readonly List<EnemyAgent> _activeEnemies = new List<EnemyAgent>();
@@ -91,6 +95,23 @@ namespace Orcos4.Gameplay
         private readonly List<int> _staleRemoteIds = new List<int>();
 
         public MatchState State => _state;
+        public SalouDifficulty CurrentDifficulty => _currentDifficulty;
+        public int MaxBarricadesAllowed => SalouDifficultyRules.GetMaxBarricades(ActiveTeamSize);
+        public EnemyAgent ActiveBoss
+        {
+            get
+            {
+                for (int i = 0; i < _activeEnemies.Count; i++)
+                {
+                    EnemyAgent e = _activeEnemies[i];
+                    if (e != null && !e.IsDead && e.IsBoss)
+                    {
+                        return e;
+                    }
+                }
+                return null;
+            }
+        }
         public int Gold => _gold;
         public int RiftHealth => _riftHealth;
         public int MaxRiftHealth => maxRiftHealth;
@@ -146,13 +167,29 @@ namespace Orcos4.Gameplay
             _coop.OnRemoteRestartMatchReceived += HandleRemoteRestartMatch;
         }
 
+        public void SetDifficulty(SalouDifficulty diff)
+        {
+            _currentDifficulty = diff;
+            if (!_matchStarted)
+            {
+                SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(diff);
+                startingGold = prof.StartingGold;
+                maxRiftHealth = prof.RiftHealth;
+                _gold = prof.StartingGold;
+                _riftHealth = prof.RiftHealth;
+            }
+        }
+
         public void StartFreshMatch()
         {
             ClearActiveWaveEnemies();
             ClearPlayerPlacedTraps();
 
-            _gold = startingGold;
-            _riftHealth = maxRiftHealth;
+            SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(_currentDifficulty);
+            startingGold = prof.StartingGold;
+            maxRiftHealth = prof.RiftHealth;
+            _gold = prof.StartingGold;
+            _riftHealth = prof.RiftHealth;
             _currentWave = 1;
             _totalKills = 0;
             _harborSplashes = 0;
@@ -379,6 +416,24 @@ namespace Orcos4.Gameplay
             _prepTimer = -1f;
             _readyPlayerIds.Clear();
             _localVotedReady = false;
+
+            if (upcomingWave > 1)
+            {
+                for (int i = _playerPlacedTraps.Count - 1; i >= 0; i--)
+                {
+                    GameObject trapObj = _playerPlacedTraps[i];
+                    if (trapObj == null)
+                    {
+                        _playerPlacedTraps.RemoveAt(i);
+                        continue;
+                    }
+                    TrapBase trap = trapObj.GetComponent<TrapBase>();
+                    if (trap != null)
+                    {
+                        trap.RepairBetweenWaves();
+                    }
+                }
+            }
         }
 
         private int GetActiveCoopPlayerMultiplier()
@@ -409,11 +464,18 @@ namespace Orcos4.Gameplay
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
-                string multTag = coopMult > 1 ? $" (x{coopMult} CO-OP: {_enemiesLeftToSpawn} ENEMIGOS)" : "";
-                string msg = waveNum >= 2
-                    ? $"¡OLEADA {waveNum} / {totalWaves} — DORIMAR + JET SKI TOURS{multTag}!"
-                    : $"¡OLEADA {waveNum} / {totalWaves} DESDE BARCO DORIMAR{multTag}!";
-                _hud.ShowToast(msg, new Color(1.0f, 0.56f, 0.18f), 2.8f);
+                if (waveNum >= totalWaves)
+                {
+                    _hud.ShowToast("¡JEFE FINAL: JORDI UGET DESEMBARCA DEL DORIMAR!", new Color(1.00f, 0.36f, 0.24f), 4.0f);
+                }
+                else
+                {
+                    string multTag = coopMult > 1 ? $" ({coopMult}J CO-OP: {_enemiesLeftToSpawn} ENEMIGOS)" : "";
+                    string msg = waveNum >= 2
+                        ? $"¡OLEADA {waveNum} / {totalWaves} — DORIMAR + JET SKI TOURS{multTag}!"
+                        : $"¡OLEADA {waveNum} / {totalWaves} DESDE BARCO DORIMAR{multTag}!";
+                    _hud.ShowToast(msg, new Color(1.0f, 0.56f, 0.18f), 2.8f);
+                }
             }
 
             PlayAbrirFisuraVoice(waveNum);
@@ -540,76 +602,96 @@ namespace Orcos4.Gameplay
 
         private void BuildWaveSpawnQueue(int waveNum, int coopMultiplier = 1)
         {
-            int mult = Mathf.Clamp(coopMultiplier, 1, 4);
+            SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(_currentDifficulty);
+            float countScale = prof.EnemyCountMult * SalouDifficultyRules.GetCoopCountMultiplier(coopMultiplier);
+
             // Wave 1: Barco DORIMAR / Gasolinera only (portal 0).
             // Wave 2+: Dual-front assault from BOTH Barco DORIMAR (0) AND Jet Ski Tours Platforms (1)!
-            // Scales enemy count 1x / 2x / 3x / 4x directly with active Co-Op players!
+            // Sublinear Co-Op + Difficulty enemy count scaling keeps hordes intense and WebGL-smooth!
             switch (waveNum)
             {
                 case 1:
-                    // Action-packed Wave 1 (20 * mult enemies from Gasolinera / Dorimar!)
-                    EnqueueBurst(impRunnerPrefab, 6 * mult, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 5 * mult, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
-                    EnqueueBurst(impRunnerPrefab, 3 * mult, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 3 * mult, 0);
+                    // Wave 1: Desembarco en el Dorimar
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(5, countScale), 0);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 0);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(2, countScale), 0);
                     break;
                 case 2:
-                    // Wave 2 (26 * mult enemies: Dorimar + NEW Jet Ski Tours Platforms flank!)
-                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
-                    EnqueueBurst(impRunnerPrefab, 3 * mult, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 3 * mult, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
-                    EnqueueBurst(orcWarriorPrefab, 2 * mult, 1);
-                    EnqueueBurst(impRunnerPrefab, 3 * mult, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 1);
+                    // Wave 2: Flanqueo Jet Ski Tours (Dorimar + Jet Ski)
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 0);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(2, countScale), 1);
                     break;
                 case 3:
-                    // Wave 3 (30 * mult enemies + first Orc Brutes on both fronts)
-                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
-                    EnqueueBurst(impRunnerPrefab, 3 * mult, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
-                    EnqueueBurst(orcWarriorPrefab, 2 * mult, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 3 * mult, 1);
-                    EnqueueBurst(orcBrutePrefab, 1 * mult, 0);
-                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
-                    EnqueueBurst(orcWarriorPrefab, 4 * mult, 0);
-                    EnqueueBurst(impRunnerPrefab, 5 * mult, 1);
+                    // Wave 3: Desembarco de Brutos on both fronts
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 0);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(4, countScale), 1);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 0);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 1);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 1);
                     break;
                 case 4:
-                    // Wave 4 (36 * mult enemies)
-                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
-                    EnqueueBurst(impRunnerPrefab, 4 * mult, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 1);
-                    EnqueueBurst(orcBrutePrefab, 1 * mult, 0);
-                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 1);
-                    EnqueueBurst(orcWarriorPrefab, 5 * mult, 0);
-                    EnqueueBurst(orcBrutePrefab, 2 * mult, 1);
-                    EnqueueBurst(impRunnerPrefab, 5 * mult, 0);
+                    // Wave 4: Asalto a Dos Bandas
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(4, countScale), 1);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 0);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(2, countScale), 0);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 1);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(5, countScale), 0);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(5, countScale), 1);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(6, countScale), 0);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 1);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(4, countScale), 0);
                     break;
                 default:
-                    // Wave 5: Massive Port de Salou Final Horde (44 * mult enemies from both portals!)
-                    EnqueueBurst(impRunnerPrefab, 5 * mult, 0);
-                    EnqueueBurst(impRunnerPrefab, 4 * mult, 1);
-                    EnqueueBurst(orcWarriorPrefab, 4 * mult, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 1);
-                    EnqueueBurst(orcBrutePrefab, 2 * mult, 0);
-                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 5 * mult, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 1);
-                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
-                    EnqueueBurst(impRunnerPrefab, 3 * mult, 1);
-                    EnqueueBurst(orcBrutePrefab, 2 * mult, 0);
-                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
+                    // Wave 5: La Batalla de las Birritas — Final Horde + Boss Jordi Uget from Barco DORIMAR (portal 0)!
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 0);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(3, countScale), 1);
+                    EnqueueBossOrder(orcBrutePrefab, 0);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(2, countScale), 0);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 1);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(puglinGoblinPrefab, ScaleSpawnCount(4, countScale), 1);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(4, countScale), 0);
+                    EnqueueBurst(orcWarriorPrefab, ScaleSpawnCount(4, countScale), 1);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(3, countScale), 0);
+                    EnqueueBurst(impRunnerPrefab, ScaleSpawnCount(2, countScale), 1);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 0);
+                    EnqueueBurst(orcBrutePrefab, ScaleSpawnCount(1, countScale), 1);
                     break;
             }
+        }
+
+        private static int ScaleSpawnCount(int baseCount, float countScale)
+        {
+            return Mathf.Max(1, Mathf.RoundToInt(baseCount * countScale));
+        }
+
+        private void EnqueueBossOrder(GameObject prefab, int spawnPortalIndex)
+        {
+            GameObject chosen = prefab ?? orcBrutePrefab ?? orcWarriorPrefab ?? puglinGoblinPrefab ?? impRunnerPrefab;
+            if (chosen == null) return;
+            _spawnQueue.Enqueue(new SpawnOrder
+            {
+                Prefab = chosen,
+                SpawnPortalIndex = spawnPortalIndex,
+                IsBoss = true
+            });
         }
 
         private void EnqueueBurst(GameObject prefab, int count, int spawnPortalIndex)
@@ -618,7 +700,12 @@ namespace Orcos4.Gameplay
             if (chosen == null) return;
             for (int i = 0; i < count; i++)
             {
-                _spawnQueue.Enqueue(new SpawnOrder { Prefab = chosen, SpawnPortalIndex = spawnPortalIndex });
+                _spawnQueue.Enqueue(new SpawnOrder
+                {
+                    Prefab = chosen,
+                    SpawnPortalIndex = spawnPortalIndex,
+                    IsBoss = false
+                });
             }
         }
 
@@ -630,17 +717,20 @@ namespace Orcos4.Gameplay
             if (_spawnTimer > 0f) return;
 
             int coopMult = GetActiveCoopPlayerMultiplier();
-            float baseInterval = Mathf.Max(0.42f, 0.88f - (_currentWave - 1) * 0.11f);
-            float interval = Mathf.Max(0.20f, baseInterval / Mathf.Sqrt(coopMult));
+            float baseInterval = Mathf.Max(0.42f, 0.88f - (_currentWave - 1) * 0.10f);
+            float diffIntervalMult = SalouDifficultyRules.GetSpawnIntervalMultiplier(_currentDifficulty);
+            float interval = Mathf.Max(0.22f, (baseInterval * diffIntervalMult) / Mathf.Sqrt(coopMult));
             _spawnTimer = interval;
 
             SpawnOrder order = _spawnQueue.Dequeue();
             _enemiesLeftToSpawn = _spawnQueue.Count;
-            SpawnEnemyOnPortal(order.Prefab, order.SpawnPortalIndex);
+            SpawnEnemy(order);
         }
 
-        private void SpawnEnemyOnPortal(GameObject prefab, int portalIndex)
+        private void SpawnEnemy(SpawnOrder order)
         {
+            GameObject prefab = order.Prefab;
+            int portalIndex = order.SpawnPortalIndex;
             if (prefab == null) return;
 
             Vector3[] route = null;
@@ -660,7 +750,7 @@ namespace Orcos4.Gameplay
             }
             if (route == null || route.Length < 2) return;
 
-            float jitter = portalIndex == 1 ? 0.55f : 1.15f;
+            float jitter = order.IsBoss ? 0.25f : (portalIndex == 1 ? 0.55f : 1.15f);
             Vector3 startPos = route[0] + new Vector3(UnityEngine.Random.Range(-jitter, jitter), 0.05f, UnityEngine.Random.Range(-jitter, jitter));
             Vector3 lookDir = route[1] - route[0];
             lookDir.y = 0f;
@@ -675,13 +765,38 @@ namespace Orcos4.Gameplay
                 agent.netId = _nextEnemyNetId++;
                 agent.enemyTypeIndex = ResolveEnemyTypeIndex(prefab);
                 agent.isRemoteControlled = false;
-                float track = ((_spawnIndex++ % 3) - 1) * (portalIndex == 1 ? 0.42f : 0.72f);
+                float track = order.IsBoss ? 0f : (((_spawnIndex++ % 3) - 1) * (portalIndex == 1 ? 0.42f : 0.72f));
                 agent.InitializeRoute(route, this, track);
+
+                SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(_currentDifficulty);
+                int teamSize = GetActiveCoopPlayerMultiplier();
+                float coopHpMult = SalouDifficultyRules.GetCoopHpMultiplier(teamSize);
+                float coopGoldMult = SalouDifficultyRules.GetCoopGoldMultiplier(teamSize);
+                agent.ApplyBalanceScaling(
+                    prof.EnemyHpMult * coopHpMult,
+                    prof.EnemySpeedMult,
+                    prof.GoldRewardMult * coopGoldMult,
+                    order.IsBoss,
+                    order.IsBoss ? "Jordi Uget · Corsario del Dorimar" : null);
+
                 _activeEnemies.Add(agent);
             }
 
-            Color fxCol = portalIndex == 1 ? new Color(0.0f, 0.78f, 0.95f) : new Color(0.85f, 0.25f, 0.20f);
-            GameplayVfx.SpawnImpactBurst(startPos + Vector3.up * 0.8f, fxCol, new Color(1.0f, 0.72f, 0.20f), 6, 4.0f);
+            if (order.IsBoss)
+            {
+                GameplayVfx.SpawnAoERing(startPos + Vector3.up * 0.2f, 4.2f, new Color(1.0f, 0.30f, 0.16f), new Color(1.0f, 0.84f, 0.32f), 0.75f);
+                GameplayVfx.SpawnImpactBurst(startPos + Vector3.up * 1.4f, new Color(1.0f, 0.36f, 0.18f), new Color(1.0f, 0.84f, 0.36f), 16, 7.5f);
+                if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                if (_hud != null)
+                {
+                    _hud.ShowToast("¡JEFE FINAL: JORDI UGET DESEMBARCA DEL DORIMAR!", new Color(1.00f, 0.36f, 0.24f), 4.0f);
+                }
+            }
+            else
+            {
+                Color fxCol = portalIndex == 1 ? new Color(0.0f, 0.78f, 0.95f) : new Color(0.85f, 0.25f, 0.20f);
+                GameplayVfx.SpawnImpactBurst(startPos + Vector3.up * 0.8f, fxCol, new Color(1.0f, 0.72f, 0.20f), 6, 4.0f);
+            }
         }
 
         private void CompleteCurrentWave()
@@ -697,19 +812,32 @@ namespace Orcos4.Gameplay
                 return;
             }
 
-            AddGold(waveClearBonusGold);
+            SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(_currentDifficulty);
+            int clearBonus = Mathf.Max(50, Mathf.RoundToInt(waveClearBonusGold * prof.GoldRewardMult));
+            AddGold(clearBonus);
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
-                _hud.ShowToast($"¡Oleada {_currentWave} superada! +{waveClearBonusGold} Oro", new Color(0.30f, 0.95f, 0.48f));
+                _hud.ShowToast($"¡Oleada {_currentWave} superada! +{clearBonus} Oro", new Color(0.30f, 0.95f, 0.48f));
             }
             EnterPrepPhase(_currentWave + 1);
+        }
+
+        private float GetActiveHeroGoldBonusMultiplier()
+        {
+            if (_squadSwitcher == null) _squadSwitcher = FindAnyObjectByType<HeroSquadSwitcher>();
+            HeroCombatAndLoadout combat = _squadSwitcher != null ? _squadSwitcher.ActiveCombat : null;
+            if (combat == null) combat = FindAnyObjectByType<HeroCombatAndLoadout>();
+            return combat != null ? Mathf.Max(1f, combat.GetGoldBonusMultiplier()) : 1f;
         }
 
         public void OnEnemyKilled(EnemyAgent agent, bool byWaterSplash, int goldEarned)
         {
             _totalKills++;
-            AddGold(goldEarned);
+            int finalGold = goldEarned > 0
+                ? Mathf.Max(1, Mathf.RoundToInt(goldEarned * GetActiveHeroGoldBonusMultiplier()))
+                : 0;
+            AddGold(finalGold);
             if (agent != null) _activeEnemies.Remove(agent);
 
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
@@ -718,7 +846,7 @@ namespace Orcos4.Gameplay
                 _harborSplashes++;
                 if (_hud != null)
                 {
-                    _hud.ShowToast($"¡AL MAR! +{goldEarned} ORO", new Color(0.22f, 0.92f, 1.0f));
+                    _hud.ShowToast($"¡AL MAR! +{finalGold} ORO", new Color(0.22f, 0.92f, 1.0f));
                 }
             }
         }
@@ -726,11 +854,14 @@ namespace Orcos4.Gameplay
         public void AwardSplashBonus(int bonusGold)
         {
             _harborSplashes++;
-            AddGold(bonusGold);
+            int finalBonus = bonusGold > 0
+                ? Mathf.Max(1, Mathf.RoundToInt(bonusGold * GetActiveHeroGoldBonusMultiplier()))
+                : 0;
+            AddGold(finalBonus);
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
-                _hud.ShowToast($"¡BONUS AL MAR! +{bonusGold} ORO", new Color(0.22f, 0.92f, 1.0f));
+                _hud.ShowToast($"¡BONUS AL MAR! +{finalBonus} ORO", new Color(0.22f, 0.92f, 1.0f));
             }
         }
 

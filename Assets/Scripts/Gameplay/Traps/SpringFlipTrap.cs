@@ -4,8 +4,9 @@ using UnityEngine;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// [8] Trampa de Muelle (200 Oro): Glowing cyan floor flip-pad (2.4x2.4m) with animated spring plate
-    /// that flings enemies upward & along the pad's forward arrow (rotate with V to launch straight into the Salou Sea!).
+    /// [8] Trampa de Muelle (325 Oro): Glowing cyan floor flip-pad (2.4x2.4m) with animated spring plate
+    /// that flings light/medium enemies upward & along the pad's forward arrow into the Salou Sea,
+    /// while dealing 45 heavy-impact damage + horizontal stagger to Heavy Brutes & Bosses (no insta-drown!).
     /// </summary>
     public class SpringFlipTrap : TrapBase
     {
@@ -13,6 +14,8 @@ namespace Orcos4.Gameplay
         public float launchForwardSpeed = 18.0f;
         public float launchUpwardSpeed = 10.5f;
         public float launchDamage = 15f;
+        public float heavyImpactDamage = 45f;
+        public float heavyHorizontalStagger = 2.2f;
         public Vector3 detectHalfExtents = new Vector3(1.15f, 0.95f, 1.15f);
         public Transform flipPlatePivot;
 
@@ -22,8 +25,10 @@ namespace Orcos4.Gameplay
         {
             trapName = "Muelle";
             trapKind = TrapKind.SpringFlip;
-            goldCost = 200;
-            cooldown = 4.2f;
+            // Upgrade legacy prefab defaults (goldCost 200 / cooldown 3.0 or 4.2) without clobbering custom values
+            if (goldCost <= 0 || goldCost == 200) goldCost = 325;
+            if (cooldown <= 0f || Mathf.Approximately(cooldown, 3.0f) || Mathf.Approximately(cooldown, 4.2f)) cooldown = 6.5f;
+            if (heavyImpactDamage <= 0f) heavyImpactDamage = 45f;
             footprintRadius = 1.2f;
 
             if (flipPlatePivot == null)
@@ -87,9 +92,31 @@ namespace Orcos4.Gameplay
             launchDir.Normalize();
 
             Vector3 launchImpulse = launchDir * launchForwardSpeed + Vector3.up * launchUpwardSpeed;
+            Vector3 heavyStaggerImpulse = launchDir * heavyHorizontalStagger;
+            bool hitHeavyOrBoss = false;
+
             foreach (var enemy in enemies)
             {
-                enemy.TakeHit(launchDamage, launchImpulse);
+                if (enemy.IsHeavy || enemy.IsBoss)
+                {
+                    // Brutes and Bosses are too heavy to launch into the sea — deal heavy impact damage + small horizontal stagger!
+                    enemy.TakeHit(heavyImpactDamage, heavyStaggerImpulse);
+                    hitHeavyOrBoss = true;
+                }
+                else
+                {
+                    enemy.TakeHit(launchDamage, launchImpulse);
+                }
+            }
+
+            if (hitHeavyOrBoss)
+            {
+                GameplayVfx.SpawnImpactBurst(
+                    transform.position + Vector3.up * 0.65f,
+                    new Color(1.0f, 0.66f, 0.18f),
+                    new Color(0.95f, 0.98f, 1.0f),
+                    10,
+                    5.5f);
             }
 
             GameplayVfx.SpawnAoERing(

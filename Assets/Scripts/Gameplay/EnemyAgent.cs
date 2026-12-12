@@ -24,6 +24,8 @@ namespace Orcos4.Gameplay
         public float knockbackMultiplier = 1.0f;
         public int waterSplashBonusGold = 15;
         public float waterSurfaceY = 0.0f;
+        public bool isHeavy;
+        public bool isBoss;
 
         [Header("Barricade Interaction")]
         public float barricadeAttackDamage = 28f;
@@ -42,6 +44,11 @@ namespace Orcos4.Gameplay
         private const float MinSolidGroundY = 1.0f;
         private const float SeaFallGravity = 18.0f;
         private const float MaxSpawnJitterRadius = 0.8f;
+        private const float TarFireSynergyMultiplier = 1.35f;
+        private const float BossWarCryInterval = 9.0f;
+        private const float BossWarCryRadius = 12.0f;
+        private const float BossWarCrySpeedMultiplier = 1.22f;
+        private const float BossWarCryDuration = 4.0f;
 
         private Rigidbody _rb;
         private CapsuleCollider _col;
@@ -53,6 +60,12 @@ namespace Orcos4.Gameplay
         private int _currentWaypointIndex;
         private SalouWaveManager _waveManager;
         private PlaytestHUD _hud;
+        private SalouAudioSettings _audioSettings;
+        private AudioSource _hitSfxSource;
+        private readonly AudioClip[] _hitImpactClips = new AudioClip[3];
+        private AudioClip _hitFireClip;
+        private bool _hitSfxLoaded;
+        private float _hitSfxCooldown;
 
         private float _health;
         private bool _isDead;
@@ -62,6 +75,8 @@ namespace Orcos4.Gameplay
         private float _stillTimer;
         private float _hitFlashTimer;
         private float _staggerTimer;
+        private float _staggerCooldown = 0.45f;
+        private float _staggerCooldownTimer;
         private readonly RaycastHit[] _probeHits = new RaycastHit[16];
         private readonly float[] _detourAngles = { -28f, 28f, -55f, 55f, -85f, 85f };
         private float _laneOffset;
@@ -71,16 +86,38 @@ namespace Orcos4.Gameplay
             : 2.1f;
         private float _slowTimer;
         private float _slowFactor = 1f;
+        private float _tarTimer;
         private float _burnTimer;
         private float _burnDps;
         private float _burnTickAccum;
         private float _burnFlinchTimer;
         private float _burnPulsePhase;
         private BurningFireVfxRig _burnVfxRig;
+        private float _warCryTimer;
+        private float _warCryBoostTimer;
+        private float _warCrySpeedMultiplier = 1f;
         private float _verticalFallVelocity;
         private float _barricadeAttackTimer;
         private float _deathCleanupTimer;
         private bool _reportedCompletion;
+
+        // Cached prefab base stats so ApplyBalanceScaling is always clean & idempotent
+        private float _baseMaxHealth;
+        private float _baseMoveSpeed;
+        private int _baseGoldReward;
+        private Vector3 _baseLocalScale = Vector3.one;
+        private bool _baseStatsCaptured;
+
+        // Runtime Boss aura child visuals & owned resources (destroyed with enemy)
+        private Transform _bossAuraRoot;
+        private Transform _bossAuraOuterRing;
+        private Transform _bossAuraInnerRing;
+        private Light _bossAuraLight;
+        private Mesh _bossOuterRingMesh;
+        private Mesh _bossInnerRingMesh;
+        private Material _bossOuterRingMat;
+        private Material _bossInnerRingMat;
+        private float _bossAuraPulsePhase;
 
         // Instance Animator parameter hashes (zero static mutable fields!)
         private int _speedHash;
@@ -98,6 +135,9 @@ namespace Orcos4.Gameplay
         public bool IsDead => _isDead;
         public bool IsSlowed => _slowTimer > 0f;
         public bool IsBurning => _burnTimer > 0f;
+        public bool IsHeavy => isHeavy || isBoss;
+        public bool IsBoss => isBoss;
+        public bool IsTarred => _tarTimer > 0f;
 
         private void Awake()
         {
@@ -107,9 +147,121 @@ namespace Orcos4.Gameplay
             _renderers = GetComponentsInChildren<Renderer>();
             _mpb = new MaterialPropertyBlock();
 
+            CaptureBaseStats();
+            ApplyArchetypeBalanceDefaults(useEnemyTypeIndex: false);
+
             CacheAnimatorParams();
             ConfigureRigidbodyKinematic();
             _health = maxHealth;
+        }
+
+        private void OnDestroy()
+        {
+            if (_bossOuterRingMesh != null) Destroy(_bossOuterRingMesh);
+            if (_bossInnerRingMesh != null) Destroy(_bossInnerRingMesh);
+            if (_bossOuterRingMat != null) Destroy(_bossOuterRingMat);
+            if (_bossInnerRingMat != null) Destroy(_bossInnerRingMat);
+        }
+
+        private void CaptureBaseStats()
+        {
+            if (_baseStatsCaptured) return;
+            _baseMaxHealth = maxHealth;
+            _baseMoveSpeed = moveSpeed;
+            _baseGoldReward = goldReward;
+            _baseLocalScale = transform.localScale;
+            _baseStatsCaptured = true;
+        }
+
+        private void ApplyArchetypeBalanceDefaults(bool useEnemyTypeIndex)
+        {
+            CaptureBaseStats();
+
+            bool isBrute = (useEnemyTypeIndex && enemyTypeIndex == 3) || _baseMaxHealth >= 300f;
+            bool isWarrior = !isBrute && ((useEnemyTypeIndex && enemyTypeIndex == 2) || _baseMaxHealth >= 120f);
+            bool isGoblin = !isBrute && !isWarrior && ((useEnemyTypeIndex && enemyTypeIndex == 1) || _baseMaxHealth >= 70f);
+
+            if (isBoss)
+            {
+                isHeavy = true;
+                knockbackMultiplier = 0.05f;
+                barricadeAttackDamage = 160f;
+            }
+            else if (isBrute)
+            {
+                isHeavy = true;
+                knockbackMultiplier = 0.22f;
+                barricadeAttackDamage = 75f;
+            }
+            else if (isWarrior)
+            {
+                isHeavy = false;
+                knockbackMultiplier = 1.0f;
+                barricadeAttackDamage = 32f;
+            }
+            else if (isGoblin)
+            {
+                isHeavy = false;
+                knockbackMultiplier = 1.0f;
+                barricadeAttackDamage = 22f;
+            }
+            else
+            {
+                // Imp Runner
+                isHeavy = false;
+                knockbackMultiplier = 1.0f;
+                barricadeAttackDamage = 14f;
+            }
+        }
+
+        public void ApplyBalanceScaling(
+            float hpMultiplier,
+            float speedMultiplier,
+            float goldMultiplier,
+            bool asBoss = false,
+            string bossDisplayName = null)
+        {
+            CaptureBaseStats();
+
+            float hpMult = Mathf.Max(0.1f, hpMultiplier);
+            float spdMult = Mathf.Max(0.25f, speedMultiplier);
+            float goldMult = Mathf.Max(0f, goldMultiplier);
+
+            isBoss = asBoss;
+            ApplyArchetypeBalanceDefaults(useEnemyTypeIndex: true);
+
+            if (asBoss)
+            {
+                isBoss = true;
+                isHeavy = true;
+                displayName = string.IsNullOrWhiteSpace(bossDisplayName) ? "Jordi Uget" : bossDisplayName;
+                maxHealth = Mathf.Max(1f, 1800f * hpMult);
+                _health = maxHealth;
+                moveSpeed = Mathf.Max(2.6f, (_baseMoveSpeed * spdMult) * 0.88f);
+                riftDamage = 10;
+                goldReward = Mathf.Max(1, Mathf.RoundToInt(250f * goldMult));
+                barricadeAttackDamage = 160f;
+                knockbackMultiplier = 0.05f;
+                transform.localScale = _baseLocalScale * 1.55f;
+                _warCryTimer = 5.5f;
+                EnsureBossAuraVfx();
+            }
+            else
+            {
+                maxHealth = Mathf.Max(1f, _baseMaxHealth * hpMult);
+                _health = maxHealth;
+                moveSpeed = Mathf.Max(0.8f, _baseMoveSpeed * spdMult);
+                goldReward = Mathf.Max(1, Mathf.RoundToInt(_baseGoldReward * goldMult));
+                transform.localScale = _baseLocalScale;
+            }
+        }
+
+        public void ApplyWarCrySpeedBoost(float speedMultiplier, float duration)
+        {
+            if (_isDead || duration <= 0f) return;
+            _warCryBoostTimer = Mathf.Max(_warCryBoostTimer, duration);
+            _warCrySpeedMultiplier = Mathf.Max(_warCrySpeedMultiplier, Mathf.Max(1f, speedMultiplier));
+            UpdateVisualTint();
         }
 
         private void Start()
@@ -201,7 +353,16 @@ namespace Orcos4.Gameplay
         {
             if (_isDead) return;
             _slowTimer = Mathf.Max(_slowTimer, duration);
-            _slowFactor = Mathf.Min(_slowFactor, Mathf.Clamp(slowMultiplier, 0.2f, 1f));
+            float minSlow = isBoss ? 0.65f : 0.2f;
+            _slowFactor = Mathf.Min(_slowFactor, Mathf.Clamp(slowMultiplier, minSlow, 1f));
+            UpdateVisualTint();
+        }
+
+        public void ApplyTar(float duration, float slowFactor)
+        {
+            if (_isDead || duration <= 0f) return;
+            _tarTimer = Mathf.Max(_tarTimer, duration);
+            ApplyContinuousSlow(slowFactor, duration);
             UpdateVisualTint();
         }
 
@@ -251,9 +412,58 @@ namespace Orcos4.Gameplay
             _burnVfxRig = GameplayVfx.CreateBurningCharacterRig(transform, new Vector3(0f, torsoY, 0f), rigScale);
         }
 
+        public void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f)
+        {
+            if (_isDead) return;
+            PlayImpactSfx(isFire: true);
+            bool tarSynergy = IsTarred;
+            float finalDamage = tarSynergy ? damage * TarFireSynergyMultiplier : damage;
+            if (tarSynergy)
+            {
+                GameplayVfx.SpawnFireImpactBurst(transform.position + Vector3.up * 1.15f, flameCount: 3, sparkCount: 5);
+            }
+            TakeHit(finalDamage, knockbackImpulse, slowDuration, slowDuration > 0f ? slowFactor : 1f);
+        }
+
+        private void PlayImpactSfx(bool isFire)
+        {
+            if (_hitSfxCooldown > 0f) return;
+            if (!_hitSfxLoaded)
+            {
+                _hitSfxLoaded = true;
+                for (int i = 0; i < 3; i++)
+                {
+                    _hitImpactClips[i] = Resources.Load<AudioClip>($"Audio/SFX_HitImpact_{i + 1}");
+                }
+                _hitFireClip = Resources.Load<AudioClip>("Audio/SFX_HitFire");
+            }
+
+            AudioClip clip = isFire && _hitFireClip != null
+                ? _hitFireClip
+                : _hitImpactClips[UnityEngine.Random.Range(0, _hitImpactClips.Length)];
+            if (clip == null) return;
+
+            if (_hitSfxSource == null)
+            {
+                _hitSfxSource = gameObject.AddComponent<AudioSource>();
+                _hitSfxSource.playOnAwake = false;
+                _hitSfxSource.loop = false;
+                _hitSfxSource.spatialBlend = 0.45f;
+                _hitSfxSource.minDistance = 6f;
+                _hitSfxSource.maxDistance = 42f;
+            }
+
+            if (_audioSettings == null) _audioSettings = FindAnyObjectByType<SalouAudioSettings>();
+            float vol = (_audioSettings != null ? _audioSettings.EffectiveSfxVolume : 0.90f) * 0.78f;
+            _hitSfxSource.pitch = UnityEngine.Random.Range(0.90f, 1.12f);
+            _hitSfxSource.PlayOneShot(clip, vol);
+            _hitSfxCooldown = 0.06f;
+        }
+
         public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f)
         {
             if (_isDead) return;
+            PlayImpactSfx(isFire: false);
 
             if (isRemoteControlled)
             {
@@ -291,37 +501,59 @@ namespace Orcos4.Gameplay
                 _hud.SpawnDamagePopup(transform.position + Vector3.up * HealthBarHeight, damage, _health <= 0f, false, this);
             }
 
-            // Crisp hit-impact spark burst & brief stagger flinch so every hit feels super reactive!
+            // Crisp hit-impact spark burst & brief stagger flinch (gated by _staggerCooldown so rapid flamethrower ticks cannot perma-stagger!)
             GameplayVfx.SpawnImpactBurst(
                 transform.position + Vector3.up * 1.15f,
                 new Color(1.0f, 0.85f, 0.25f),
                 new Color(1.0f, 0.36f, 0.12f),
                 7,
                 5.4f);
-            // A short flinch must not inherit the entire duration of tar or frost.
-            _staggerTimer = 0.20f;
+
+            bool canStagger = _staggerCooldownTimer <= 0f;
+            if (canStagger)
+            {
+                // A short flinch must not inherit the entire duration of tar or frost.
+                _staggerTimer = 0.20f;
+                _staggerCooldownTimer = _staggerCooldown;
+            }
 
             Vector3 scaledImpulse = knockbackImpulse * knockbackMultiplier;
-            bool shouldLaunch = scaledImpulse.magnitude >= 3.2f || scaledImpulse.y >= 3.0f;
+            bool shouldLaunch;
+            if (isBoss)
+            {
+                shouldLaunch = false;
+            }
+            else if (isHeavy)
+            {
+                // Heavy Brutes resist Whirlwind / Frost Nova / SpringFlip ragdoll launches
+                shouldLaunch = scaledImpulse.magnitude >= 5.5f && canStagger;
+            }
+            else
+            {
+                bool meetsThreshold = scaledImpulse.magnitude >= 3.2f || scaledImpulse.y >= 3.0f;
+                bool isSmallRepeatedPush = knockbackImpulse.magnitude < 5.0f;
+                shouldLaunch = meetsThreshold && (!isSmallRepeatedPush || canStagger);
+            }
 
             if (_health <= 0f)
             {
-                Die(scaledImpulse);
+                Die(isBoss ? Vector3.zero : scaledImpulse);
                 return;
             }
 
             if (shouldLaunch)
             {
+                _staggerCooldownTimer = _staggerCooldown;
                 EnterRagdoll(scaledImpulse);
             }
-            else if (scaledImpulse.sqrMagnitude > 0.25f)
+            else if (scaledImpulse.sqrMagnitude > 0.25f && canStagger)
             {
-                // Mild stagger nudge even on heavy Orc Brutes
-                Vector3 flatNudge = new Vector3(scaledImpulse.x, 0f, scaledImpulse.z) * 0.08f;
+                // Mild stagger nudge even on heavy Orc Brutes (respects _staggerCooldown)
+                Vector3 flatNudge = new Vector3(scaledImpulse.x, 0f, scaledImpulse.z) * (isBoss ? 0.03f : 0.08f);
                 transform.position += flatNudge;
                 if (_animator != null && _hasHitTrigger) _animator.SetTrigger(_triggerHitHash);
             }
-            else if (_animator != null && _hasHitTrigger)
+            else if (canStagger && _animator != null && _hasHitTrigger)
             {
                 _animator.SetTrigger(_triggerHitHash);
             }
@@ -334,7 +566,11 @@ namespace Orcos4.Gameplay
             if (_isDead) return;
             _isDead = true;
             _burnTimer = 0f;
+            _tarTimer = 0f;
+            _warCryBoostTimer = 0f;
+            _warCrySpeedMultiplier = 1f;
             if (_burnVfxRig != null) _burnVfxRig.SetBurning(false);
+            if (_bossAuraRoot != null) _bossAuraRoot.gameObject.SetActive(false);
             _deathCleanupTimer = 1.9f;
 
             if (_animator != null && _hasDeathTrigger)
@@ -431,6 +667,7 @@ namespace Orcos4.Gameplay
         {
             float dt = Time.deltaTime;
             if (dt <= 0f) return;
+            if (_hitSfxCooldown > 0f) _hitSfxCooldown = Mathf.Max(0f, _hitSfxCooldown - dt);
 
             if (isRemoteControlled)
             {
@@ -466,6 +703,7 @@ namespace Orcos4.Gameplay
             }
 
             _staggerTimer = Mathf.Max(0f, _staggerTimer - dt);
+            _staggerCooldownTimer = Mathf.Max(0f, _staggerCooldownTimer - dt);
             if (_hitFlashTimer > 0f)
             {
                 _hitFlashTimer = Mathf.Max(0f, _hitFlashTimer - dt);
@@ -480,6 +718,30 @@ namespace Orcos4.Gameplay
                     _slowFactor = 1f;
                     UpdateVisualTint();
                 }
+            }
+
+            if (_tarTimer > 0f)
+            {
+                _tarTimer = Mathf.Max(0f, _tarTimer - dt);
+                if (_tarTimer <= 0f)
+                {
+                    UpdateVisualTint();
+                }
+            }
+
+            if (_warCryBoostTimer > 0f)
+            {
+                _warCryBoostTimer = Mathf.Max(0f, _warCryBoostTimer - dt);
+                if (_warCryBoostTimer <= 0f)
+                {
+                    _warCrySpeedMultiplier = 1f;
+                    UpdateVisualTint();
+                }
+            }
+
+            if (isBoss && !_isDead)
+            {
+                UpdateBossAuraAndWarCry(dt);
             }
 
             if (_barricadeAttackTimer > 0f)
@@ -566,6 +828,10 @@ namespace Orcos4.Gameplay
             if (_burnTickAccum >= 0.45f || _burnTimer <= 0f)
             {
                 float dmg = _burnDps * _burnTickAccum;
+                if (IsTarred)
+                {
+                    dmg *= TarFireSynergyMultiplier;
+                }
                 _burnTickAccum = 0f;
 
                 if (dmg > 0f)
@@ -678,6 +944,7 @@ namespace Orcos4.Gameplay
             }
 
             float speedFactor = _slowTimer > 0f ? _slowFactor : 1f;
+            if (_warCryBoostTimer > 0f) speedFactor *= _warCrySpeedMultiplier;
             if (_staggerTimer > 0f) speedFactor = Mathf.Min(speedFactor, 0.32f);
             float actualSpeed = moveSpeed * speedFactor;
             float stepDist = actualSpeed * dt;
@@ -913,11 +1180,181 @@ namespace Orcos4.Gameplay
             }
         }
 
+        private void EnsureBossAuraVfx()
+        {
+            if (_bossAuraRoot != null)
+            {
+                _bossAuraRoot.gameObject.SetActive(true);
+                return;
+            }
+
+            var rootGo = new GameObject("BossAura_CrimsonGold");
+            rootGo.transform.SetParent(transform, false);
+            rootGo.transform.localPosition = Vector3.zero;
+            rootGo.transform.localRotation = Quaternion.identity;
+            _bossAuraRoot = rootGo.transform;
+
+            Shader shader = Shader.Find("Universal Render Pipeline/Unlit")
+                            ?? Shader.Find("Universal Render Pipeline/Lit")
+                            ?? Shader.Find("Sprites/Default");
+
+            // Outer glowing crimson halo ring hovering cleanly above pavement (no z-fighting, no colliders)
+            var outerGo = new GameObject("BossAura_OuterRing");
+            outerGo.transform.SetParent(_bossAuraRoot, false);
+            outerGo.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+            _bossOuterRingMesh = CreateFlatRingMesh(0.95f, 1.32f, 32);
+            outerGo.AddComponent<MeshFilter>().sharedMesh = _bossOuterRingMesh;
+            var outerMr = outerGo.AddComponent<MeshRenderer>();
+            outerMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            outerMr.receiveShadows = false;
+            _bossOuterRingMat = CreateBossAuraMaterial(shader, new Color(0.96f, 0.14f, 0.18f, 0.92f), 2.8f);
+            outerMr.sharedMaterial = _bossOuterRingMat;
+            _bossAuraOuterRing = outerGo.transform;
+
+            // Inner glowing coastal-gold crown ring
+            var innerGo = new GameObject("BossAura_InnerGoldRing");
+            innerGo.transform.SetParent(_bossAuraRoot, false);
+            innerGo.transform.localPosition = new Vector3(0f, 0.08f, 0f);
+            _bossInnerRingMesh = CreateFlatRingMesh(0.68f, 0.84f, 24);
+            innerGo.AddComponent<MeshFilter>().sharedMesh = _bossInnerRingMesh;
+            var innerMr = innerGo.AddComponent<MeshRenderer>();
+            innerMr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            innerMr.receiveShadows = false;
+            _bossInnerRingMat = CreateBossAuraMaterial(shader, new Color(1.00f, 0.78f, 0.22f, 0.95f), 3.2f);
+            innerMr.sharedMaterial = _bossInnerRingMat;
+            _bossAuraInnerRing = innerGo.transform;
+
+            // Warm crimson-gold boss PointLight (no shadows -> WebGL fast!)
+            var lightGo = new GameObject("BossAura_Light");
+            lightGo.transform.SetParent(_bossAuraRoot, false);
+            lightGo.transform.localPosition = new Vector3(0f, 1.35f, 0f);
+            _bossAuraLight = lightGo.AddComponent<Light>();
+            _bossAuraLight.type = LightType.Point;
+            _bossAuraLight.color = new Color(1.0f, 0.36f, 0.18f, 1f);
+            _bossAuraLight.range = 7.5f;
+            _bossAuraLight.intensity = 3.2f;
+            _bossAuraLight.shadows = LightShadows.None;
+        }
+
+        private static Material CreateBossAuraMaterial(Shader shader, Color color, float emissionIntensity)
+        {
+            var mat = new Material(shader);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", color);
+            if (mat.HasProperty("_Color")) mat.SetColor("_Color", color);
+            if (mat.HasProperty("_EmissionColor"))
+            {
+                mat.EnableKeyword("_EMISSION");
+                mat.SetColor("_EmissionColor", color * emissionIntensity);
+            }
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", (float)UnityEngine.Rendering.CullMode.Off);
+            return mat;
+        }
+
+        private static Mesh CreateFlatRingMesh(float innerRadius, float outerRadius, int segments)
+        {
+            int segs = Mathf.Max(8, segments);
+            var mesh = new Mesh { name = "BossAuraRingMesh" };
+            var verts = new Vector3[segs * 2];
+            var uvs = new Vector2[segs * 2];
+            var tris = new int[segs * 6];
+
+            for (int i = 0; i < segs; i++)
+            {
+                float frac = i / (float)segs;
+                float ang = frac * Mathf.PI * 2f;
+                float c = Mathf.Cos(ang);
+                float s = Mathf.Sin(ang);
+
+                verts[i * 2] = new Vector3(c * innerRadius, 0f, s * innerRadius);
+                verts[i * 2 + 1] = new Vector3(c * outerRadius, 0f, s * outerRadius);
+                uvs[i * 2] = new Vector2(frac, 0f);
+                uvs[i * 2 + 1] = new Vector2(frac, 1f);
+
+                int next = (i + 1) % segs;
+                int t = i * 6;
+                tris[t + 0] = i * 2;
+                tris[t + 1] = next * 2 + 1;
+                tris[t + 2] = i * 2 + 1;
+                tris[t + 3] = i * 2;
+                tris[t + 4] = next * 2;
+                tris[t + 5] = next * 2 + 1;
+            }
+
+            mesh.vertices = verts;
+            mesh.uv = uvs;
+            mesh.triangles = tris;
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            return mesh;
+        }
+
+        private void UpdateBossAuraAndWarCry(float dt)
+        {
+            _bossAuraPulsePhase += dt * 4.2f;
+            float pulse = 0.5f + 0.5f * Mathf.Sin(_bossAuraPulsePhase);
+
+            if (_bossAuraOuterRing != null)
+            {
+                _bossAuraOuterRing.Rotate(Vector3.up, 38f * dt, Space.Self);
+                float s = Mathf.Lerp(0.96f, 1.08f, pulse);
+                _bossAuraOuterRing.localScale = new Vector3(s, 1f, s);
+            }
+            if (_bossAuraInnerRing != null)
+            {
+                _bossAuraInnerRing.Rotate(Vector3.up, -62f * dt, Space.Self);
+                float s = Mathf.Lerp(1.04f, 0.94f, pulse);
+                _bossAuraInnerRing.localScale = new Vector3(s, 1f, s);
+            }
+            if (_bossAuraLight != null)
+            {
+                _bossAuraLight.intensity = Mathf.Lerp(2.4f, 4.2f, pulse);
+            }
+
+            if (isRemoteControlled) return;
+
+            _warCryTimer -= dt;
+            if (_warCryTimer <= 0f)
+            {
+                _warCryTimer = BossWarCryInterval;
+                TriggerBossWarCry();
+            }
+        }
+
+        private void TriggerBossWarCry()
+        {
+            Vector3 center = transform.position;
+            Color crimson = new Color(0.96f, 0.14f, 0.18f, 1f);
+            Color gold = new Color(1.00f, 0.80f, 0.22f, 1f);
+
+            GameplayVfx.SpawnAoERing(center + Vector3.up * 0.22f, BossWarCryRadius, crimson, gold, 0.55f);
+            GameplayVfx.SpawnImpactBurst(center + Vector3.up * 1.9f, crimson, gold, 14, 8.2f);
+
+            float radiusSq = BossWarCryRadius * BossWarCryRadius;
+            EnemyAgent[] allEnemies = FindObjectsByType<EnemyAgent>();
+            for (int i = 0; i < allEnemies.Length; i++)
+            {
+                EnemyAgent other = allEnemies[i];
+                if (other == null || other == this || other.IsDead) continue;
+                Vector3 delta = other.transform.position - center;
+                delta.y = 0f;
+                if (delta.sqrMagnitude <= radiusSq)
+                {
+                    other.ApplyWarCrySpeedBoost(BossWarCrySpeedMultiplier, BossWarCryDuration);
+                }
+            }
+
+            if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+            if (_hud != null)
+            {
+                _hud.ShowToast($"¡{displayName}: GRITO DE GUERRA! (+22% vel.)", crimson, 2.0f);
+            }
+        }
+
         private void UpdateVisualTint()
         {
             if (_renderers == null || _mpb == null) return;
 
-            bool hasTint = _hitFlashTimer > 0f || _burnTimer > 0f || _slowTimer > 0f;
+            bool hasTint = _hitFlashTimer > 0f || _burnTimer > 0f || _tarTimer > 0f || _slowTimer > 0f || _warCryBoostTimer > 0f;
             bool isBurningGlow = _hitFlashTimer <= 0f && _burnTimer > 0f;
             Color tint;
             Color emission = Color.black;
@@ -929,18 +1366,29 @@ namespace Orcos4.Gameplay
             else if (isBurningGlow)
             {
                 float pulse = 0.5f + 0.5f * Mathf.Sin(_burnPulsePhase);
-                tint = Color.Lerp(new Color(1.0f, 0.44f, 0.14f, 1f), new Color(1.0f, 0.74f, 0.26f, 1f), pulse);
-                emission = new Color(1.0f, 0.42f, 0.06f, 1f) * Mathf.Lerp(0.65f, 1.85f, pulse);
+                tint = IsTarred
+                    ? Color.Lerp(new Color(1.0f, 0.32f, 0.06f, 1f), new Color(1.0f, 0.86f, 0.24f, 1f), pulse)
+                    : Color.Lerp(new Color(1.0f, 0.44f, 0.14f, 1f), new Color(1.0f, 0.74f, 0.26f, 1f), pulse);
+                emission = new Color(1.0f, 0.42f, 0.06f, 1f) * Mathf.Lerp(0.65f, IsTarred ? 2.35f : 1.85f, pulse);
+            }
+            else if (_tarTimer > 0f)
+            {
+                tint = new Color(0.20f, 0.18f, 0.24f, 1f);
+            }
+            else if (_slowTimer > 0f)
+            {
+                tint = new Color(0.50f, 0.85f, 1.0f, 1f);
             }
             else
             {
-                tint = new Color(0.50f, 0.85f, 1.0f, 1f);
+                tint = new Color(1.0f, 0.58f, 0.42f, 1f);
             }
 
             for (int i = 0; i < _renderers.Length; i++)
             {
                 var r = _renderers[i];
                 if (r == null || r is ParticleSystemRenderer) continue;
+                if (_bossAuraRoot != null && r.transform.IsChildOf(_bossAuraRoot)) continue;
                 if (!hasTint)
                 {
                     r.SetPropertyBlock(null);

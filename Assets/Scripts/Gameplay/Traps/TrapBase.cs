@@ -12,7 +12,8 @@ namespace Orcos4.Gameplay
 
     /// <summary>
     /// Base class for all placeable Orcs Must Die! traps in Port de Salou.
-    /// Supports gold cost, 75% sell refund, cooldown tracking, and player-placed vs pre-placed sample tracking.
+    /// Supports gold cost, phase-aware sell refund (100% Prep / 50% x HP WaveActive),
+    /// between-wave repairs, cooldown tracking, and player-placed vs pre-placed sample tracking.
     /// </summary>
     public abstract class TrapBase : MonoBehaviour
     {
@@ -25,8 +26,27 @@ namespace Orcos4.Gameplay
         public bool isSampleTrap = false;
 
         protected float CooldownTimer;
+        private SalouWaveManager _cachedWaveManager;
 
-        public int SellRefundAmount => Mathf.RoundToInt(goldCost * 0.75f);
+        public virtual float HealthNormalized => 1f;
+
+        public virtual void RepairBetweenWaves() { }
+
+        public int SellRefundAmount
+        {
+            get
+            {
+                if (_cachedWaveManager == null)
+                {
+                    _cachedWaveManager = FindAnyObjectByType<SalouWaveManager>();
+                }
+                if (_cachedWaveManager == null || _cachedWaveManager.State == MatchState.Prep)
+                {
+                    return goldCost;
+                }
+                return Mathf.RoundToInt(goldCost * 0.50f * Mathf.Clamp01(HealthNormalized));
+            }
+        }
         public float CooldownRemaining => Mathf.Max(0f, CooldownTimer);
         public float CooldownNormalized => cooldown > 0.001f ? Mathf.Clamp01(CooldownTimer / cooldown) : 0f;
         public bool IsReady => CooldownTimer <= 0f;

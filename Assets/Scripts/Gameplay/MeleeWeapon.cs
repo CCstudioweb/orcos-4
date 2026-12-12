@@ -52,6 +52,8 @@ namespace Orcos4.Gameplay
         private Transform _strikeOwner;
         private ThirdPersonOrbitCamera _strikeOrbitCam;
         private Vector3 _strikeAimDir = Vector3.forward;
+        private bool _strikeMultiplierResolved;
+        private float _strikeDamageMultiplier = 1f;
         private readonly HashSet<IDamageableEnemy> _strikeHitEnemies = new HashSet<IDamageableEnemy>();
 
         // Scheduled secondary Whirlwind wind-up -> 360 spin impact window
@@ -61,16 +63,28 @@ namespace Orcos4.Gameplay
         private float _whirlwindElapsed;
         private Transform _whirlwindOwner;
         private ThirdPersonOrbitCamera _whirlwindOrbitCam;
+        private bool _whirlwindMultiplierResolved;
+        private float _whirlwindDamageMultiplier = 1f;
         private readonly HashSet<IDamageableEnemy> _whirlwindHitEnemies = new HashSet<IDamageableEnemy>();
 
         private void Awake()
         {
-            weaponDisplayName = "Runic Broadsword";
+            if (string.IsNullOrEmpty(weaponDisplayName) || weaponDisplayName == "Starter Weapon")
+            {
+                weaponDisplayName = "Runic Broadsword";
+            }
             category = WeaponCategory.Melee;
-            primaryAbilityName = "Runic Slash";
-            secondaryAbilityName = "Whirlwind Cleave";
-            primaryCooldown = 0.36f;
-            secondaryCooldown = 2.4f;
+            if (string.IsNullOrEmpty(primaryAbilityName) || primaryAbilityName == "Attack")
+            {
+                primaryAbilityName = "Runic Slash";
+            }
+            if (string.IsNullOrEmpty(secondaryAbilityName) || secondaryAbilityName == "Special")
+            {
+                secondaryAbilityName = "Whirlwind Cleave";
+            }
+            if (primaryCooldown <= 0f) primaryCooldown = 0.36f;
+            if (secondaryCooldown <= 0f) secondaryCooldown = 2.4f;
+            if (secondaryManaCost <= 0f) secondaryManaCost = 30f;
 
             if (tipSocket == null)
             {
@@ -178,6 +192,8 @@ namespace Orcos4.Gameplay
             _strikeOwner = owner;
             _strikeOrbitCam = orbitCam;
             _strikeAimDir = attackDir;
+            _strikeMultiplierResolved = false;
+            _strikeDamageMultiplier = 1f;
             _strikeHitEnemies.Clear();
         }
 
@@ -240,6 +256,7 @@ namespace Orcos4.Gameplay
                 if (_strikeOrbitCam != null)
                 {
                     _strikeOrbitCam.AddShake(_strikeIsCleaveThrust ? 0.30f : 0.22f);
+                    _strikeOrbitCam.AddRecoilKick(_strikeIsCleaveThrust ? 1.85f : 1.35f, _strikeIsCleaveThrust ? 2.1f : 1.5f);
                 }
             }
 
@@ -251,6 +268,7 @@ namespace Orcos4.Gameplay
                     if (_strikeOrbitCam != null)
                     {
                         _strikeOrbitCam.AddShake(_strikeIsCleaveThrust ? 0.08f : 0.06f);
+                        _strikeOrbitCam.AddRecoilKick(_strikeIsCleaveThrust ? 0.65f : 0.50f, _strikeIsCleaveThrust ? 0.80f : 0.60f);
                     }
                 }
                 _strikeActive = false;
@@ -289,6 +307,8 @@ namespace Orcos4.Gameplay
             _whirlwindElapsed = 0f;
             _whirlwindOwner = owner;
             _whirlwindOrbitCam = orbitCam;
+            _whirlwindMultiplierResolved = false;
+            _whirlwindDamageMultiplier = 1f;
             _whirlwindHitEnemies.Clear();
         }
 
@@ -339,6 +359,7 @@ namespace Orcos4.Gameplay
                 if (_whirlwindOrbitCam != null)
                 {
                     _whirlwindOrbitCam.AddShake(0.46f);
+                    _whirlwindOrbitCam.AddRecoilKick(2.4f, 2.7f);
                 }
             }
 
@@ -348,6 +369,7 @@ namespace Orcos4.Gameplay
                 if (!_whirlwindHitShakePlayed && _whirlwindOrbitCam != null)
                 {
                     _whirlwindOrbitCam.AddShake(0.22f);
+                    _whirlwindOrbitCam.AddRecoilKick(1.1f, 1.35f);
                 }
                 _whirlwindActive = false;
             }
@@ -368,8 +390,17 @@ namespace Orcos4.Gameplay
                 if (outward.sqrMagnitude < 0.001f) outward = owner.forward;
                 outward.Normalize();
 
+                if (!_whirlwindMultiplierResolved)
+                {
+                    _whirlwindMultiplierResolved = true;
+                    var combat = owner.GetComponent<HeroCombatAndLoadout>();
+                    _whirlwindDamageMultiplier = combat != null
+                        ? combat.GetMeleeDamageMultiplier() * combat.ConsumeNachoThirdHitMultiplier()
+                        : 1f;
+                }
+
                 Vector3 impulse = outward * whirlwindKnockback + Vector3.up * whirlwindUpwardLift;
-                enemy.TakeHit(whirlwindDamage, impulse);
+                enemy.TakeHit(whirlwindDamage * _whirlwindDamageMultiplier, impulse);
                 GameplayVfx.SpawnImpactBurst(enemy.EnemyTransform.position + Vector3.up * 1.0f, gold, cyan, 12, 8.5f);
                 newlyHit++;
             }
@@ -408,9 +439,18 @@ namespace Orcos4.Gameplay
                 }
 
                 alreadyHit.Add(enemy);
+                if (!_strikeMultiplierResolved)
+                {
+                    _strikeMultiplierResolved = true;
+                    var combat = owner.GetComponent<HeroCombatAndLoadout>();
+                    _strikeDamageMultiplier = combat != null
+                        ? combat.GetMeleeDamageMultiplier() * combat.ConsumeNachoThirdHitMultiplier()
+                        : 1f;
+                }
+
                 Vector3 pushDir = toEnemy.sqrMagnitude > 0.01f ? Vector3.Slerp(forward, toEnemy.normalized, 0.4f).normalized : forward;
                 Vector3 impulse = pushDir * knockback + Vector3.up * upwardLift;
-                enemy.TakeHit(damage, impulse);
+                enemy.TakeHit(damage * _strikeDamageMultiplier, impulse);
 
                 Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.0f;
                 GameplayVfx.SpawnImpactBurst(hitPoint, new Color(0.25f, 0.92f, 1.0f), new Color(1.0f, 0.85f, 0.25f), 10, 7.5f);

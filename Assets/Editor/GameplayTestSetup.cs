@@ -204,6 +204,7 @@ public static class GameplayTestSetup
         switcher.meleeWeaponPrefab = meleePrefab;
         switcher.magicWeaponPrefab = magicPrefab;
         switcher.giantCigaretteWeaponPrefab = cigarettePrefab;
+        switcher.navajillaWeaponPrefab = AssetDatabase.LoadAssetAtPath<GameObject>($"{WeaponsPrefabDir}/PF_Weapon_Navajilla.prefab");
         switcher.orbitCamera = orbitCam;
         switcher.spawnPoint = spawnGo.transform;
         switcher.startingHeroIndex = 3;

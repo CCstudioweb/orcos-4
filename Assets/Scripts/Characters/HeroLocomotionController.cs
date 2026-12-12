@@ -1,3 +1,4 @@
+using Orcos4.Gameplay;
 using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -310,10 +311,11 @@ namespace Orcos4.Characters
             {
                 if (_animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null)
                 {
-                    var state = _animator.GetCurrentAnimatorStateInfo(0);
-                    if (state.shortNameHash == _attackMeleeStateHash && state.normalizedTime > 0.22f && !_animator.IsInTransition(0))
+                    int combatLayer = _animator.layerCount > 1 ? 1 : 0;
+                    var state = _animator.GetCurrentAnimatorStateInfo(combatLayer);
+                    if (state.shortNameHash == _attackMeleeStateHash && state.normalizedTime > 0.22f && !_animator.IsInTransition(combatLayer))
                     {
-                        _animator.CrossFadeInFixedTime(_attackMeleeStateHash, 0.05f, 0, 0f);
+                        _animator.CrossFadeInFixedTime(_attackMeleeStateHash, 0.05f, combatLayer, 0f);
                         return;
                     }
                 }
@@ -341,10 +343,11 @@ namespace Orcos4.Characters
                 if (_hasAttackTrigger) _animator.ResetTrigger(_triggerAttackHash);
                 if (_animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null)
                 {
-                    var state = _animator.GetCurrentAnimatorStateInfo(0);
-                    if (state.shortNameHash == _attackThrustStateHash && state.normalizedTime > 0.22f && !_animator.IsInTransition(0))
+                    int combatLayer = _animator.layerCount > 1 ? 1 : 0;
+                    var state = _animator.GetCurrentAnimatorStateInfo(combatLayer);
+                    if (state.shortNameHash == _attackThrustStateHash && state.normalizedTime > 0.22f && !_animator.IsInTransition(combatLayer))
                     {
-                        _animator.CrossFadeInFixedTime(_attackThrustStateHash, 0.05f, 0, 0f);
+                        _animator.CrossFadeInFixedTime(_attackThrustStateHash, 0.05f, combatLayer, 0f);
                         return;
                     }
                 }
@@ -370,10 +373,11 @@ namespace Orcos4.Characters
             {
                 if (_animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null)
                 {
-                    var state = _animator.GetCurrentAnimatorStateInfo(0);
-                    if (state.shortNameHash == _attackRangedStateHash && state.normalizedTime > 0.20f && !_animator.IsInTransition(0))
+                    int combatLayer = _animator.layerCount > 1 ? 1 : 0;
+                    var state = _animator.GetCurrentAnimatorStateInfo(combatLayer);
+                    if (state.shortNameHash == _attackRangedStateHash && state.normalizedTime > 0.20f && !_animator.IsInTransition(combatLayer))
                     {
-                        _animator.CrossFadeInFixedTime(_attackRangedStateHash, 0.05f, 0, 0f);
+                        _animator.CrossFadeInFixedTime(_attackRangedStateHash, 0.05f, combatLayer, 0f);
                         return;
                     }
                 }
@@ -552,11 +556,15 @@ namespace Orcos4.Characters
                 transform.rotation = Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-rotationSpeed * dt));
             }
 
-            // Rescue hero if they leap off the Salou pier into the Mediterranean Sea
-            if (transform.position.y < waterRescueY && _hasSafeGround)
+            // Rescue hero to the NEAREST DRY LAND point if they fall into the Mediterranean Sea!
+            if (transform.position.y < waterRescueY)
             {
+                Vector3 waterPos = transform.position;
+                Vector3 rescuePos = FindNearestDryLandPosition(waterPos);
+                GameplayVfx.SpawnWaterSplash(new Vector3(waterPos.x, 0.15f, waterPos.z));
+
                 _cc.enabled = false;
-                transform.position = _lastSafeGroundPos + Vector3.up * 0.5f;
+                transform.position = rescuePos;
                 _velocity = Vector3.zero;
                 _lastHorizontalMove = Vector3.zero;
                 _prevHorizontalVelocity = Vector3.zero;
@@ -567,6 +575,12 @@ namespace Orcos4.Characters
                 _airborneDuration = 0f;
                 _minAirborneVerticalVel = 0f;
                 _cc.enabled = true;
+
+                var hud = FindAnyObjectByType<PlaytestHUD>();
+                if (hud != null)
+                {
+                    hud.ShowToast("¡Al agua! Reapareces en tierra firme", new Color(0.00f, 0.78f, 0.94f, 1f), 1.8f);
+                }
             }
 
             // Track landing impact & compute visual-only acceleration lean, turn banking, and squash spring
@@ -696,6 +710,69 @@ namespace Orcos4.Characters
                 Mathf.Lerp(horizScale, vertScale, _visualUpMask.y),
                 Mathf.Lerp(horizScale, vertScale, _visualUpMask.z));
             _visualRoot.localScale = Vector3.Scale(_visualBaseScale, squashFactors);
+        }
+
+        private Vector3 FindNearestDryLandPosition(Vector3 waterPos)
+        {
+            float[] radii = { 2.5f, 4.5f, 7.0f, 10.5f, 15.0f, 21.0f, 29.0f, 38.0f };
+            const int angleSteps = 16;
+
+            for (int rIdx = 0; rIdx < radii.Length; rIdx++)
+            {
+                float radius = radii[rIdx];
+                bool foundInRing = false;
+                float bestSq = float.MaxValue;
+                Vector3 bestPt = Vector3.zero;
+
+                for (int a = 0; a < angleSteps; a++)
+                {
+                    float rad = (a / (float)angleSteps) * Mathf.PI * 2f;
+                    Vector3 probe = new Vector3(
+                        waterPos.x + Mathf.Cos(rad) * radius,
+                        14.0f,
+                        waterPos.z + Mathf.Sin(rad) * radius);
+
+                    if (!Physics.Raycast(probe, Vector3.down, out RaycastHit hit, 20f, ~0, QueryTriggerInteraction.Ignore))
+                        continue;
+
+                    if (hit.normal.y < 0.80f) continue;
+                    if (hit.point.y < 1.05f || hit.point.y > 4.2f) continue;
+                    if (hit.collider == null || hit.collider.transform.IsChildOf(transform)) continue;
+
+                    string colName = hit.collider.name;
+                    if (colName.IndexOf("Water", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        colName.IndexOf("Sea", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        colName.IndexOf("Boat", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        colName.IndexOf("Yacht", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        colName.IndexOf("JetSki", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        colName.IndexOf("Fence", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        colName.IndexOf("Boundary", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
+                        colName.IndexOf("Enemy", System.StringComparison.OrdinalIgnoreCase) >= 0)
+                        continue;
+
+                    // Confirm clear standing space for the hero capsule
+                    Vector3 footPos = hit.point + Vector3.up * 0.25f;
+                    Vector3 capBot = footPos + Vector3.up * 0.45f;
+                    Vector3 capTop = footPos + Vector3.up * 1.45f;
+                    if (Physics.CheckCapsule(capBot, capTop, 0.34f, ~0, QueryTriggerInteraction.Ignore))
+                        continue;
+
+                    float dSq = (hit.point - waterPos).sqrMagnitude;
+                    if (dSq < bestSq)
+                    {
+                        bestSq = dSq;
+                        bestPt = footPos;
+                        foundInRing = true;
+                    }
+                }
+
+                if (foundInRing)
+                {
+                    return bestPt;
+                }
+            }
+
+            return _hasSafeGround ? _lastSafeGroundPos + Vector3.up * 0.45f : new Vector3(14f, 2.0f, -58f);
         }
 
         private static Vector2 ReadMoveInput(Keyboard kb)

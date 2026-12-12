@@ -16,6 +16,8 @@ namespace Orcos4.Gameplay
         [Header("Enemy Profile")]
         public string enemyName = "Proto-Orc";
         public float maxHealth = 100f;
+        public bool isHeavy = false;
+        public bool isBoss = false;
         public float waterSurfaceY = 0.0f;
         public float respawnDelay = 3.0f;
 
@@ -54,6 +56,7 @@ namespace Orcos4.Gameplay
         private float _hitFlashTimer;
         private float _slowTimer;
         private float _slowFactor = 1f;
+        private float _tarTimer;
         private float _burnTimer;
         private float _burnDps;
         private float _burnTickAccum;
@@ -62,6 +65,8 @@ namespace Orcos4.Gameplay
         private Vector3 _visualBaseScale = Vector3.one;
         private Vector3 _visualBaseLocalPos = Vector3.zero;
         private float _punchScale;
+
+        private const float TarFireSynergyMultiplier = 1.35f;
 
         private PlaytestHUD _hud;
 
@@ -73,12 +78,23 @@ namespace Orcos4.Gameplay
         public bool IsDead => _isDead;
         public bool IsSlowed => _slowTimer > 0f;
         public bool IsBurning => _burnTimer > 0f;
+        public bool IsHeavy => isHeavy || isBoss;
+        public bool IsBoss => isBoss;
+        public bool IsTarred => _tarTimer > 0f;
 
         public void ApplyContinuousSlow(float slowMultiplier, float duration)
         {
             if (_isDead) return;
             _slowTimer = Mathf.Max(_slowTimer, duration);
             _slowFactor = Mathf.Min(_slowFactor, Mathf.Clamp(slowMultiplier, 0.2f, 1f));
+            UpdateVisualTint();
+        }
+
+        public void ApplyTar(float duration, float slowFactor)
+        {
+            if (_isDead || duration <= 0f) return;
+            _tarTimer = Mathf.Max(_tarTimer, duration);
+            ApplyContinuousSlow(slowFactor, duration);
             UpdateVisualTint();
         }
 
@@ -255,6 +271,7 @@ namespace Orcos4.Gameplay
             _hitFlashTimer = 0f;
             _slowTimer = 0f;
             _slowFactor = 1f;
+            _tarTimer = 0f;
             _burnTimer = 0f;
             _burnDps = 0f;
             _burnTickAccum = 0f;
@@ -278,6 +295,17 @@ namespace Orcos4.Gameplay
             UpdateVisualTint();
 
             GameplayVfx.SpawnImpactBurst(_spawnPosition + Vector3.up * 0.9f, new Color(0.35f, 0.95f, 0.35f), Color.white, 8, 4.5f);
+        }
+
+        public void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f)
+        {
+            if (_isDead) return;
+            float finalDamage = IsTarred ? damage * TarFireSynergyMultiplier : damage;
+            if (IsTarred)
+            {
+                GameplayVfx.SpawnFireImpactBurst(transform.position + Vector3.up * 1.1f, flameCount: 3, sparkCount: 5);
+            }
+            TakeHit(finalDamage, knockbackImpulse, slowDuration, slowDuration > 0f ? slowFactor : 1f);
         }
 
         public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f)
@@ -363,6 +391,15 @@ namespace Orcos4.Gameplay
                 }
             }
 
+            if (_tarTimer > 0f)
+            {
+                _tarTimer = Mathf.Max(0f, _tarTimer - dt);
+                if (_tarTimer <= 0f)
+                {
+                    UpdateVisualTint();
+                }
+            }
+
             // Squash & stretch punch recovery
             if (visualRoot != transform)
             {
@@ -411,6 +448,7 @@ namespace Orcos4.Gameplay
                 if (_burnTickAccum >= 0.45f || _burnTimer <= 0f)
                 {
                     float dmg = _burnDps * _burnTickAccum;
+                    if (IsTarred) dmg *= TarFireSynergyMultiplier;
                     _burnTickAccum = 0f;
                     if (dmg > 0f)
                     {
@@ -599,7 +637,7 @@ namespace Orcos4.Gameplay
         {
             if (_renderers == null || _mpb == null) return;
 
-            bool hasTint = _hitFlashTimer > 0f || _burnTimer > 0f || _slowTimer > 0f;
+            bool hasTint = _hitFlashTimer > 0f || _burnTimer > 0f || _tarTimer > 0f || _slowTimer > 0f;
             Color tint;
             if (_hitFlashTimer > 0f)
             {
@@ -608,6 +646,10 @@ namespace Orcos4.Gameplay
             else if (_burnTimer > 0f)
             {
                 tint = new Color(1.0f, 0.56f, 0.22f, 1f);
+            }
+            else if (_tarTimer > 0f)
+            {
+                tint = new Color(0.20f, 0.18f, 0.24f, 1f);
             }
             else
             {

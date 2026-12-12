@@ -58,6 +58,7 @@ namespace Orcos4.Gameplay
         private Texture2D _iconCigaretteTex;
         private Texture2D _iconSwordTex;
         private Texture2D _iconStaffTex;
+        private Texture2D _iconNavajillaTex;
         private Texture2D _iconBarricadeTex;
         private Texture2D _iconSpikesTex;
         private Texture2D _iconSpringTex;
@@ -114,6 +115,7 @@ namespace Orcos4.Gameplay
             _iconCigaretteTex = CreateCigaretteIconTexture(32);
             _iconSwordTex = CreateSwordIconTexture(32);
             _iconStaffTex = CreateStaffIconTexture(32);
+            _iconNavajillaTex = CreateNavajillaIconTexture(32);
             _iconBarricadeTex = CreateBarricadeIconTexture(32);
             _iconSpikesTex = CreateSpikesIconTexture(32);
             _iconSpringTex = CreateSpringIconTexture(32);
@@ -155,6 +157,7 @@ namespace Orcos4.Gameplay
             if (_iconCigaretteTex != null) Destroy(_iconCigaretteTex);
             if (_iconSwordTex != null) Destroy(_iconSwordTex);
             if (_iconStaffTex != null) Destroy(_iconStaffTex);
+            if (_iconNavajillaTex != null) Destroy(_iconNavajillaTex);
             if (_iconBarricadeTex != null) Destroy(_iconBarricadeTex);
             if (_iconSpikesTex != null) Destroy(_iconSpikesTex);
             if (_iconSpringTex != null) Destroy(_iconSpringTex);
@@ -480,8 +483,9 @@ namespace Orcos4.Gameplay
                 DrawClosestEnemyIndicator();
                 if (!_showAudioOptions) DrawCrosshair();
 
-                DrawTopLeftPortraitAndControls();   // 1. Medallion + Chevron HP/Mana + Co-Op Friend Pills + [H] Card
+                DrawTopLeftPortraitAndControls();   // 1. Medallion + Chevron HP/Mana + Passive Badge + Co-Op Friend Pills + [H] Card
                 DrawTopCenterRiftOrb();             // 2. Glowing Blue Rift Orb + GRIETA NÀUTIC + Prep Banner
+                DrawBossHealthBar();                // 2b. Wave 5 Boss Health Bar centered neatly below the Rift Orb
                 DrawTopRightWaveBox();              // 3. Framed Gold-Bordered Wave Box (OLEADA / ENEMIGOS + 2/5)
                 DrawBottomLeftGoldAndSkills();      // 4. Framed Gold Coin Pill + Compact Dash
                 DrawBottomCenterOMD3Hotbar();       // 5. Floating Square Loadout Tiles w/ Procedural Icons & Prices
@@ -567,8 +571,20 @@ namespace Orcos4.Gameplay
             Color manaCol = blowing ? new Color(0.28f, 0.94f, 1.0f, 1f) : _colTurquoise;
             DrawChevronBar(manaRect, manaFrac, manaCol, blowing ? $"MANÁ {curMana} · HUMO" : $"MANÁ {curMana}/{maxMana}");
 
+            // Active Hero Passive Badge neatly tucked below the chevron Mana bar (1 crisp line, never overlaps Co-Op pills)
+            string passiveName = combat != null ? combat.ActiveHeroPassiveName : null;
+            if (!string.IsNullOrWhiteSpace(passiveName))
+            {
+                string passiveLabel = $"PASIVA: {passiveName.Trim()}";
+                float maxPassiveW = Mathf.Max(140f, Screen.width * 0.40f - (barX + 4f));
+                float passiveW = Mathf.Clamp(passiveLabel.Length * 6.5f + 18f, 140f, Mathf.Min(232f, maxPassiveW));
+                Rect passiveRect = new Rect(barX + 4f, 67f, passiveW, 17f);
+                DrawRoundedPanel(passiveRect, new Color(0.02f, 0.08f, 0.14f, 0.80f), new Color(_colGold.r, _colGold.g, _colGold.b, 0.65f));
+                DrawShadowedLabel(new Rect(passiveRect.x + 7f, passiveRect.y, passiveRect.width - 12f, passiveRect.height), passiveLabel, _microBoldStyle, _colGold);
+            }
+
             // Co-Op Connected Friends Pills directly below the medallion (exact Propuesta 1 `.p1-party`!)
-            float nextY = 86f;
+            float nextY = 89f;
             bool drewCoopFriends = false;
             if (coopManager != null && coopManager.IsInRoom && coopManager.RoomPlayers != null && coopManager.RoomPlayers.Count > 1)
             {
@@ -633,10 +649,10 @@ namespace Orcos4.Gameplay
                     "Shift: Correr   |   Ctrl/C: Esquivar\n" +
                     "LMB: Ataque / Estocada Fuego\n" +
                     "RMB: Especial / Mantener Humo\n" +
-                    "E / Q / Rueda: Cambiar Arma (3)\n" +
+                    "E / Q / Rueda: Cambiar Arma (4)\n" +
                     "1 - 5: Cambiar Héroe (4=Mihail)\n" +
                     "6-9 / B: Trampas   |   V: Rotar 90°\n" +
-                    "X: Vender trampa (75% Oro)\n" +
+                    "X: Vender (100% Prep / 50%×HP Oleada)\n" +
                     "G: Oleada   |   L: Sala   |   O: Audio\n" +
                     "Tab: Ratón   |   M: Panel Táctil";
                 DrawShadowedLabel(new Rect(panel.x + 10f, panel.y + 26f, panel.width - 18f, panel.height - 32f), lines, _bodyStyle, new Color(0.92f, 0.97f, 1.0f));
@@ -710,6 +726,62 @@ namespace Orcos4.Gameplay
                 DrawRoundedPanel(prep, bgCol, borderCol);
                 DrawShadowedLabel(prep, prepTxt, _smallCenterStyle, _colSunWhite);
             }
+        }
+
+        private bool HasActiveBoss()
+        {
+            return waveManager != null && waveManager.ActiveBoss != null && !waveManager.ActiveBoss.IsDead;
+        }
+
+        private void DrawBossHealthBar()
+        {
+            if (!HasActiveBoss()) return;
+
+            EnemyAgent boss = waveManager.ActiveBoss;
+            float barBoxW = Mathf.Min(432f, Screen.width - 36f);
+            float barBoxH = 44f;
+            float boxX = (Screen.width - barBoxW) * 0.5f;
+            float boxY = 88f;
+            Rect bossBox = new Rect(boxX, boxY, barBoxW, barBoxH);
+
+            DrawRoundedPanel(bossBox, _colNavyDeep, _colGold);
+            DrawRect(new Rect(bossBox.x + 12f, bossBox.y + 1f, bossBox.width - 24f, 2.5f), _colCoral);
+
+            string rawName = !string.IsNullOrWhiteSpace(boss.DisplayName)
+                ? boss.DisplayName.Trim().ToUpperInvariant()
+                : "JORDI UGET · CORSARIO DEL DORIMAR";
+            string bossTitle = rawName.Contains("CORSARIO") || rawName.Contains("DORIMAR")
+                ? rawName
+                : $"{rawName} · CORSARIO DEL DORIMAR";
+
+            DrawShadowedLabel(new Rect(bossBox.x + 10f, bossBox.y + 4f, bossBox.width - 20f, 16f), bossTitle, _smallCenterStyle, _colGold);
+
+            Rect track = new Rect(bossBox.x + 10f, bossBox.y + 22f, bossBox.width - 20f, 16f);
+            DrawRect(track, new Color(0.16f, 0.03f, 0.05f, 0.96f));
+
+            float frac = Mathf.Clamp01(boss.HealthNormalized);
+            float fillW = Mathf.Max(0f, (track.width - 2f) * frac);
+            if (fillW > 1f)
+            {
+                bool enraged = frac <= 0.50f;
+                float pulse = enraged ? (0.88f + Mathf.Sin(Time.time * 7.5f) * 0.12f) : 1f;
+                Color crimson = boss.IsBurning
+                    ? Color.Lerp(new Color(0.86f, 0.16f, 0.14f, 1f), _colEmber, 0.45f)
+                    : new Color(0.84f * pulse, 0.13f, 0.17f, 1f);
+                DrawRect(new Rect(track.x + 1f, track.y + 1f, fillW, track.height - 2f), crimson);
+                DrawRect(new Rect(track.x + 1f, track.y + 1f, fillW, 3f), new Color(1.0f, 0.78f, 0.34f, 0.55f));
+            }
+
+            // Crisp gold inner frame around the boss health bar track
+            Color goldEdge = new Color(_colGold.r, _colGold.g, _colGold.b, 0.85f);
+            DrawRect(new Rect(track.x, track.y, track.width, 1f), goldEdge);
+            DrawRect(new Rect(track.x, track.yMax - 1f, track.width, 1f), goldEdge);
+            DrawRect(new Rect(track.x, track.y, 1f, track.height), goldEdge);
+            DrawRect(new Rect(track.xMax - 1f, track.y, 1f, track.height), goldEdge);
+
+            int curHp = Mathf.CeilToInt(Mathf.Max(0f, boss.Health));
+            int maxHp = Mathf.CeilToInt(Mathf.Max(1f, boss.MaxHealth));
+            DrawShadowedLabel(track, $"{curHp:N0} / {maxHp:N0} HP", _microCenterStyle, _colSunWhite);
         }
 
         // =====================================================================
@@ -904,7 +976,8 @@ namespace Orcos4.Gameplay
                 if (weapon != null)
                 {
                     bool isCig = weapon is GiantCigaretteWeapon;
-                    Color skillCol = isCig ? _colEmber : (weapon.category == WeaponCategory.Magic ? _colTurquoise : _colGold);
+                    bool isNav = weapon is NavajillaWeapon;
+                    Color skillCol = isCig ? _colEmber : (isNav ? new Color(0.92f, 0.96f, 1.0f, 1f) : (weapon.category == WeaponCategory.Magic ? _colTurquoise : _colGold));
                     string skillStr = $"LMB {weapon.primaryAbilityName} · RMB {weapon.secondaryAbilityName}";
                     DrawShadowedLabel(new Rect(14f, dashRect.y - 18f, 340f, 16f), skillStr, _microBoldStyle, skillCol);
                 }
@@ -936,23 +1009,32 @@ namespace Orcos4.Gameplay
             // Subtle trap-mode prompt only when placing traps so combat stays ultra clean!
             if (inTrapMode)
             {
-                float hintW = Mathf.Min(totalW + 140f, Screen.width - 24f);
+                float hintW = Mathf.Min(totalW + 240f, Screen.width - 24f);
                 Rect hintRect = new Rect((Screen.width - hintW) * 0.5f, y - 22f, hintW, 18f);
+                bool isPrep = waveManager == null || waveManager.State == MatchState.Prep;
+                string sellHint = isPrep ? "[X] Vender 100%" : "[X] Vender 50%×HP";
+                string barricadeInfo = (selectedTrap == 0 && trapPlacer != null)
+                    ? $"  ·  BARRICADAS: {trapPlacer.ActiveBarricadeCount} / {trapPlacer.MaxBarricadeCount}"
+                    : "";
                 string hintText = compact
-                    ? "TRAMPAS · [LMB] Poner · [V] Rotar · [B] Combate"
-                    : "MODO TRAMPAS:  [LMB] Colocar  ·  [V] Rotar 90°  ·  [X] Vender 75%  ·  [RMB/B] Combate";
-                DrawShadowedLabel(hintRect, hintText, _microCenterStyle, _colGold);
+                    ? $"TRAMPAS · [LMB] Poner · [V] Rotar{barricadeInfo}"
+                    : $"MODO TRAMPAS:  [LMB] Colocar  ·  [V] Rotar 90°  ·  {sellHint}  ·  [RMB/B] Combate{barricadeInfo}";
+                bool atCap = selectedTrap == 0 && trapPlacer != null && trapPlacer.ActiveBarricadeCount >= trapPlacer.MaxBarricadeCount;
+                DrawShadowedLabel(hintRect, hintText, _microCenterStyle, atCap ? _colCoral : _colGold);
             }
 
             // Tile 0: Active Weapon [E]
             bool isCigarette = weapon is GiantCigaretteWeapon;
+            bool isNavajilla = weapon is NavajillaWeapon;
             bool isMagic = weapon != null && weapon.category == WeaponCategory.Magic;
-            Color wAccent = isCigarette ? _colEmber : (isMagic ? _colTurquoise : _colGold);
-            Texture2D wIcon = isCigarette ? _iconCigaretteTex : (isMagic ? _iconStaffTex : _iconSwordTex);
-            string wName = isCigarette ? "Piti" : (isMagic ? "Bastón" : "Espada");
+            Color wAccent = isCigarette ? _colEmber : (isNavajilla ? new Color(0.88f, 0.94f, 1.0f, 1f) : (isMagic ? _colTurquoise : _colGold));
+            Texture2D wIcon = isCigarette ? _iconCigaretteTex : (isNavajilla ? _iconNavajillaTex : (isMagic ? _iconStaffTex : _iconSwordTex));
+            string wName = isCigarette ? "Piti" : (isNavajilla ? "Navajilla" : (isMagic ? "Bastón" : "Espada"));
             string wFooter = weapon == null ? ""
                 : (weapon.IsSecondaryChanneling ? "HUMO"
-                    : (isCigarette ? "FUEGO" : (weapon.CanSecondary ? "LISTO" : $"{weapon.SecondaryCooldownRemaining:F1}s")));
+                    : (isCigarette ? "FUEGO"
+                        : (isNavajilla ? (weapon.CanSecondary ? "MÓVIL" : $"{weapon.SecondaryCooldownRemaining:F1}s")
+                            : (weapon.CanSecondary ? "LISTO" : $"{weapon.SecondaryCooldownRemaining:F1}s"))));
 
             Rect wRect = new Rect(startX, y, tileW, tileH);
             DrawHotbarTile(wRect, "E", wIcon, wName, wFooter, !inTrapMode, true, wAccent);
@@ -968,7 +1050,7 @@ namespace Orcos4.Gameplay
             string[] keys = { "6", "7", "8", "9" };
             Texture2D[] icons = { _iconBarricadeTex, _iconSpikesTex, _iconSpringTex, _iconTarTex };
             string[] names = { "Barricada", "Pinchos", "Muelle", "Alquitrán" };
-            int[] defaultCosts = { 100, 150, 200, 125 };
+            int[] defaultCosts = { 100, 150, 325, 125 };
 
             for (int i = 0; i < 4; i++)
             {
@@ -1092,7 +1174,8 @@ namespace Orcos4.Gameplay
             Color prev = GUI.color;
             GUI.color = new Color(1f, 1f, 1f, alpha);
 
-            Rect r = new Rect((Screen.width - 420f) * 0.5f, 124f, 420f, 34f);
+            float toastY = HasActiveBoss() ? 140f : 124f;
+            Rect r = new Rect((Screen.width - 420f) * 0.5f, toastY, 420f, 34f);
             DrawRoundedPanel(r, _colNavyDeep, _toastColor);
             DrawShadowedLabel(r, _toastMessage, _centerBoldStyle, _colSunWhite);
 
@@ -1152,9 +1235,11 @@ namespace Orcos4.Gameplay
                 ? _colEmerald
                 : (activeWeapon is GiantCigaretteWeapon
                     ? _colEmber
-                    : (activeWeapon != null && activeWeapon.category == WeaponCategory.Magic
-                        ? _colTurquoise
-                        : _colGold));
+                    : (activeWeapon is NavajillaWeapon
+                        ? new Color(0.92f, 0.96f, 1.0f, 1f)
+                        : (activeWeapon != null && activeWeapon.category == WeaponCategory.Magic
+                            ? _colTurquoise
+                            : _colGold)));
 
             float kick = _hitMarkerTimer > 0f ? (_hitMarkerKill ? 5.5f : 3.2f) * (_hitMarkerTimer / (_hitMarkerKill ? 0.28f : 0.16f)) : 0f;
             float dotSz = _hitMarkerTimer > 0f ? 6.5f : 5.0f;
@@ -1604,6 +1689,33 @@ namespace Orcos4.Gameplay
             PaintSeg(px, s, s * 0.18f, s * 0.16f, s * 0.70f, s * 0.68f, s * 0.065f, new Color(0.72f, 0.48f, 0.22f, 1f));
             PaintDisc(px, s, s * 0.74f, s * 0.74f, s * 0.18f, new Color(0.00f, 0.78f, 0.96f, 0.48f));
             PaintDisc(px, s, s * 0.74f, s * 0.74f, s * 0.12f, new Color(0.58f, 0.96f, 1.00f, 1f));
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateNavajillaIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            // Stylized folding pocket-knife: crimson/dark-wood grip (bottom-left), brass bolsters, gleaming tapered stiletto steel blade (top-right)
+            Color crimsonWood = new Color(0.52f, 0.12f, 0.14f, 1f);
+            Color brass = new Color(0.96f, 0.78f, 0.26f, 1f);
+            Color steel = new Color(0.84f, 0.91f, 0.98f, 1f);
+            Color glint = new Color(1.00f, 1.00f, 1.00f, 1f);
+
+            // Handle body (bottom-left -> mid)
+            PaintSeg(px, s, s * 0.15f, s * 0.19f, s * 0.44f, s * 0.44f, s * 0.088f, crimsonWood);
+            // Brass butt bolster & pivot bolster + rivet
+            PaintDisc(px, s, s * 0.15f, s * 0.19f, s * 0.085f, brass);
+            PaintDisc(px, s, s * 0.45f, s * 0.45f, s * 0.088f, brass);
+            PaintDisc(px, s, s * 0.29f, s * 0.31f, s * 0.032f, brass);
+            // Tapered steel stiletto blade (mid -> sharp top-right tip)
+            PaintSeg(px, s, s * 0.48f, s * 0.48f, s * 0.74f, s * 0.74f, s * 0.068f, steel);
+            PaintSeg(px, s, s * 0.68f, s * 0.68f, s * 0.87f, s * 0.87f, s * 0.042f, steel);
+            // Bright razor specular spine highlight + star glint at tip
+            PaintSeg(px, s, s * 0.50f, s * 0.52f, s * 0.84f, s * 0.86f, s * 0.022f, glint);
+            PaintDisc(px, s, s * 0.87f, s * 0.87f, s * 0.045f, glint);
+
             tex.SetPixels(px);
             tex.Apply();
             return tex;

@@ -28,10 +28,11 @@ namespace Orcos4.Gameplay
         public HeroRosterEntry[] roster = new HeroRosterEntry[5];
         public int startingHeroIndex = 0;
 
-        [Header("Shared 3-Weapon Modular Arsenal")]
+        [Header("Shared 4-Weapon Modular Arsenal")]
         public GameObject meleeWeaponPrefab;
         public GameObject magicWeaponPrefab;
         public GameObject giantCigaretteWeaponPrefab;
+        public GameObject navajillaWeaponPrefab;
 
         [Header("References")]
         public ThirdPersonOrbitCamera orbitCamera;
@@ -162,7 +163,7 @@ namespace Orcos4.Gameplay
 
             _activeCombat = _activeHeroObject.GetComponent<HeroCombatAndLoadout>();
             if (_activeCombat == null) _activeCombat = _activeHeroObject.AddComponent<HeroCombatAndLoadout>();
-            _activeCombat.ConfigureLoadout(meleeWeaponPrefab, magicWeaponPrefab, orbitCamera, weaponIndex, giantCigaretteWeaponPrefab);
+            _activeCombat.ConfigureLoadout(meleeWeaponPrefab, magicWeaponPrefab, orbitCamera, weaponIndex, giantCigaretteWeaponPrefab, navajillaWeaponPrefab);
 
             if (orbitCamera != null)
             {

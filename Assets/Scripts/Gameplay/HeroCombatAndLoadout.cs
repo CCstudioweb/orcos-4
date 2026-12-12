@@ -1,3 +1,4 @@
+using System;
 using Orcos4.Characters;
 using Orcos4.Multiplayer;
 using UnityEngine;
@@ -6,17 +7,20 @@ using UnityEngine.InputSystem;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// Equips modular 3-weapon arsenal (Runic Broadsword, Arcane Staff, Giant Cigarette) into WeaponSocketManager,
+    /// Equips modular 4-weapon arsenal (Runic Broadsword, Arcane Staff, Giant Cigarette, Navajilla Salou) into WeaponSocketManager,
     /// manages the hero's regenerating Mana pool for channeled RMB abilities (like Mihail's Smoke/Fire Flamethrower),
     /// handles E / Q / Mouse Scroll cycling, and drives LMB primary & RMB secondary / hold-channel attacks.
     /// </summary>
     [RequireComponent(typeof(WeaponSocketManager))]
     public class HeroCombatAndLoadout : MonoBehaviour
     {
-        [Header("Modular Loadout Prefabs (0=Melee, 1=Magic, 2=Giant Cigarette)")]
+        private const int WeaponSlotCount = 4;
+
+        [Header("Modular Loadout Prefabs (0=Melee, 1=Magic, 2=Giant Cigarette, 3=Navajilla)")]
         public GameObject meleeWeaponPrefab;
         public GameObject magicWeaponPrefab;
         public GameObject giantCigaretteWeaponPrefab;
+        public GameObject navajillaWeaponPrefab;
 
         [Header("Hero Mana Pool")]
         public float maxMana = 100f;
@@ -31,6 +35,8 @@ namespace Orcos4.Gameplay
         private HeroLocomotionController _locomotion;
         private ThirdPersonOrbitCamera _orbitCam;
         private TrapPlacerController _trapPlacer;
+        private HeroSquadSwitcher _squadSwitcher;
+        private PlaytestHUD _hud;
         private SalouCoopManager _coop;
         private float _remoteChannelFxTimer;
 
@@ -41,6 +47,17 @@ namespace Orcos4.Gameplay
         private float _currentMana;
         private float _manaRegenPauseTimer;
         private float _channelFacingAnimTimer;
+        private float _secondaryChannelLatchTimer;
+        private float _noManaToastCooldown;
+
+        // Cached base stats & hero passive state (zero mutable static fields!)
+        private float _baseMaxMana;
+        private float _baseManaRegen;
+        private float _baseMoveSpeed;
+        private bool _baseStatsCaptured;
+        private int _appliedPassiveHeroIndex = -1;
+        private int _nachoAttackCounter;
+        private float _nachoCritToastCooldown;
 
         // Virtual touch combat controls (fed by MobileTouchControls when active)
         private bool _virtualPrimaryHeld;
@@ -52,6 +69,152 @@ namespace Orcos4.Gameplay
         public float CurrentMana => _currentMana;
         public float MaxMana => maxMana;
         public float ManaNormalized => maxMana > 0.001f ? Mathf.Clamp01(_currentMana / maxMana) : 0f;
+        public string ActiveHeroPassiveName => GetPassiveNameForHero(ResolveHeroIndex());
+        public string ActiveHeroPassiveShortDesc => GetPassiveShortDescForHero(ResolveHeroIndex());
+
+        public float GetBarricadeHealthMultiplier()
+        {
+            return ResolveHeroIndex() == 1 ? 1.25f : 1.0f;
+        }
+
+        public float GetGoldBonusMultiplier()
+        {
+            return ResolveHeroIndex() == 0 ? 1.15f : 1.0f;
+        }
+
+        public float GetMeleeDamageMultiplier()
+        {
+            return ResolveHeroIndex() == 1 ? 1.15f : 1.0f;
+        }
+
+        public float GetFireDamageMultiplier()
+        {
+            return ResolveHeroIndex() == 3 ? 1.20f : 1.0f;
+        }
+
+        public float GetMagicDamageMultiplier()
+        {
+            return ResolveHeroIndex() == 4 ? 1.25f : 1.0f;
+        }
+
+        public float ConsumeNachoThirdHitMultiplier()
+        {
+            if (ResolveHeroIndex() != 2) return 1.0f;
+
+            _nachoAttackCounter++;
+            if (_nachoAttackCounter % 3 != 0) return 1.0f;
+
+            GameplayVfx.SpawnImpactBurst(
+                transform.position + Vector3.up * 1.45f,
+                new Color(1.0f, 0.84f, 0.22f, 1f),
+                new Color(1.0f, 0.96f, 0.72f, 1f),
+                8,
+                6.2f);
+
+            if (_nachoCritToastCooldown <= 0f)
+            {
+                _nachoCritToastCooldown = 1.0f;
+                if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                if (_hud != null)
+                {
+                    _hud.ShowToast("¡3 N CRÍTICO! (+45%)", new Color(1.0f, 0.84f, 0.24f, 1f), 1.15f);
+                }
+            }
+
+            return 1.45f;
+        }
+
+        private int ResolveHeroIndex()
+        {
+            if (_locomotion != null && TryMatchHeroIndex(_locomotion.heroName, out int byHeroName))
+            {
+                return byHeroName;
+            }
+            if (TryMatchHeroIndex(gameObject.name, out int byObjectName))
+            {
+                return byObjectName;
+            }
+
+            if (_squadSwitcher == null) _squadSwitcher = FindAnyObjectByType<HeroSquadSwitcher>();
+            if (_squadSwitcher != null && _squadSwitcher.ActiveHeroObject == gameObject && _squadSwitcher.ActiveHeroIndex >= 0)
+            {
+                return _squadSwitcher.ActiveHeroIndex;
+            }
+
+            return 0;
+        }
+
+        private static bool TryMatchHeroIndex(string label, out int heroIndex)
+        {
+            heroIndex = 0;
+            if (string.IsNullOrEmpty(label)) return false;
+            if (label.IndexOf("David", StringComparison.OrdinalIgnoreCase) >= 0) { heroIndex = 1; return true; }
+            if (label.IndexOf("Nacho", StringComparison.OrdinalIgnoreCase) >= 0) { heroIndex = 2; return true; }
+            if (label.IndexOf("Mihail", StringComparison.OrdinalIgnoreCase) >= 0) { heroIndex = 3; return true; }
+            if (label.IndexOf("Vadillo", StringComparison.OrdinalIgnoreCase) >= 0) { heroIndex = 4; return true; }
+            if (label.IndexOf("Javier", StringComparison.OrdinalIgnoreCase) >= 0) { heroIndex = 0; return true; }
+            return false;
+        }
+
+        private static string GetPassiveNameForHero(int heroIndex)
+        {
+            return heroIndex switch
+            {
+                0 => "Capitán del Puerto",
+                1 => "Muralla del Nàutic",
+                2 => "Combo de las 3 N",
+                3 => "Calada Winston",
+                4 => "Maestro de la Grieta",
+                _ => "Capitán del Puerto"
+            };
+        }
+
+        private static string GetPassiveShortDescForHero(int heroIndex)
+        {
+            return heroIndex switch
+            {
+                0 => "+15% Oro · +10% Vel.",
+                1 => "+25% HP Barricada · +15% Melé",
+                2 => "Cada 3.er golpe +45% Crítico",
+                3 => "125 Maná · +20% Fuego/Burn",
+                4 => "+45% Regen Maná · +25% Magia",
+                _ => "+15% Oro · +10% Vel."
+            };
+        }
+
+        private void CaptureBaseStats()
+        {
+            if (_baseStatsCaptured) return;
+            _baseMaxMana = maxMana;
+            _baseManaRegen = manaRegenPerSecond;
+            if (_locomotion == null) _locomotion = GetComponent<HeroLocomotionController>();
+            _baseMoveSpeed = _locomotion != null ? _locomotion.moveSpeed : 6.6f;
+            _baseStatsCaptured = true;
+        }
+
+        private void ApplyHeroPassiveStats()
+        {
+            CaptureBaseStats();
+            int heroIdx = ResolveHeroIndex();
+            if (_appliedPassiveHeroIndex == heroIdx) return;
+
+            bool firstApply = _appliedPassiveHeroIndex < 0;
+            _appliedPassiveHeroIndex = heroIdx;
+
+            maxMana = heroIdx == 3 ? 125f : _baseMaxMana;
+            manaRegenPerSecond = heroIdx == 4 ? _baseManaRegen * 1.45f : _baseManaRegen;
+
+            if (_locomotion == null) _locomotion = GetComponent<HeroLocomotionController>();
+            if (_locomotion != null)
+            {
+                _locomotion.moveSpeed = heroIdx == 0 ? _baseMoveSpeed * 1.10f : _baseMoveSpeed;
+            }
+
+            if (firstApply || _currentMana > maxMana || heroIdx == 3)
+            {
+                _currentMana = maxMana;
+            }
+        }
 
         public void SetVirtualCombatInput(bool primaryHeld, bool secondaryHeld, bool secondaryPressed)
         {
@@ -64,6 +227,8 @@ namespace Orcos4.Gameplay
         {
             _sockets = GetComponent<WeaponSocketManager>();
             _locomotion = GetComponent<HeroLocomotionController>();
+            CaptureBaseStats();
+            ApplyHeroPassiveStats();
             _currentMana = maxMana;
         }
 
@@ -77,6 +242,12 @@ namespace Orcos4.Gameplay
             {
                 _trapPlacer = FindAnyObjectByType<TrapPlacerController>();
             }
+            if (_hud == null)
+            {
+                _hud = FindAnyObjectByType<PlaytestHUD>();
+            }
+
+            ApplyHeroPassiveStats();
 
             if (_activeWeapon == null)
             {
@@ -86,13 +257,13 @@ namespace Orcos4.Gameplay
 
         public bool HasMana(float amount)
         {
-            return _currentMana >= amount;
+            return _currentMana + 0.001f >= amount;
         }
 
         public bool TryConsumeMana(float amount)
         {
             if (amount <= 0f) return true;
-            if (_currentMana <= 0.01f) return false;
+            if (_currentMana + 0.001f < amount) return false;
             _currentMana = Mathf.Max(0f, _currentMana - amount);
             _manaRegenPauseTimer = manaRegenDelay;
             return true;
@@ -103,7 +274,8 @@ namespace Orcos4.Gameplay
             GameObject magicPrefab,
             ThirdPersonOrbitCamera orbitCam,
             int initialIndex = 0,
-            GameObject giantCigarettePrefab = null)
+            GameObject giantCigarettePrefab = null,
+            GameObject navajillaPrefab = null)
         {
             meleeWeaponPrefab = meleePrefab;
             magicWeaponPrefab = magicPrefab;
@@ -111,7 +283,12 @@ namespace Orcos4.Gameplay
             {
                 giantCigaretteWeaponPrefab = giantCigarettePrefab;
             }
+            if (navajillaPrefab != null)
+            {
+                navajillaWeaponPrefab = navajillaPrefab;
+            }
             _orbitCam = orbitCam;
+            ApplyHeroPassiveStats();
             EquipWeaponIndex(initialIndex);
         }
 
@@ -122,6 +299,7 @@ namespace Orcos4.Gameplay
                 0 => meleeWeaponPrefab,
                 1 => magicWeaponPrefab,
                 2 => giantCigaretteWeaponPrefab,
+                3 => navajillaWeaponPrefab,
                 _ => null
             };
         }
@@ -133,14 +311,14 @@ namespace Orcos4.Gameplay
                 _activeWeapon.StopSecondaryChannel();
             }
 
-            int targetSlot = ((index % 3) + 3) % 3;
+            int targetSlot = ((index % WeaponSlotCount) + WeaponSlotCount) % WeaponSlotCount;
             GameObject prefab = GetPrefabForSlot(targetSlot);
 
             if (prefab == null)
             {
-                for (int i = 0; i < 3; i++)
+                for (int i = 0; i < WeaponSlotCount; i++)
                 {
-                    int probe = (targetSlot + i) % 3;
+                    int probe = (targetSlot + i) % WeaponSlotCount;
                     prefab = GetPrefabForSlot(probe);
                     if (prefab != null)
                     {
@@ -189,9 +367,9 @@ namespace Orcos4.Gameplay
             _swapTimer = swapCooldown;
 
             int dir = step >= 0 ? 1 : -1;
-            for (int offset = 1; offset <= 3; offset++)
+            for (int offset = 1; offset <= WeaponSlotCount; offset++)
             {
-                int candidate = ((_activeWeaponIndex + dir * offset) % 3 + 3) % 3;
+                int candidate = ((_activeWeaponIndex + dir * offset) % WeaponSlotCount + WeaponSlotCount) % WeaponSlotCount;
                 if (GetPrefabForSlot(candidate) != null)
                 {
                     EquipWeaponIndex(candidate);
@@ -217,7 +395,10 @@ namespace Orcos4.Gameplay
             float dt = Time.deltaTime;
             if (_swapTimer > 0f) _swapTimer = Mathf.Max(0f, _swapTimer - dt);
             if (_channelFacingAnimTimer > 0f) _channelFacingAnimTimer = Mathf.Max(0f, _channelFacingAnimTimer - dt);
+            if (_secondaryChannelLatchTimer > 0f) _secondaryChannelLatchTimer = Mathf.Max(0f, _secondaryChannelLatchTimer - dt);
+            if (_noManaToastCooldown > 0f) _noManaToastCooldown = Mathf.Max(0f, _noManaToastCooldown - dt);
             if (_remoteChannelFxTimer > 0f) _remoteChannelFxTimer = Mathf.Max(0f, _remoteChannelFxTimer - dt);
+            if (_nachoCritToastCooldown > 0f) _nachoCritToastCooldown = Mathf.Max(0f, _nachoCritToastCooldown - dt);
 
             // Smooth Mana regeneration after brief pause when not channeling
             if (_manaRegenPauseTimer > 0f)
@@ -278,11 +459,16 @@ namespace Orcos4.Gameplay
             bool secondaryPressed = _virtualSecondaryPressed || (mouse != null && mouse.rightButton.wasPressedThisFrame);
             _virtualSecondaryPressed = false;
 
-            // RMB Secondary: supports BOTH Hold-to-Channel Mana Flamethrower AND Classic One-Shot Specials!
+            // RMB Secondary: supports BOTH Hold-to-Channel Mana Flamethrower (with 0.45s tap burst latch!) AND Classic One-Shot Specials!
             bool isChannelingNow = false;
             if (_activeWeapon.SupportsSecondaryChannel)
             {
-                if (secondaryHeld)
+                if (secondaryPressed)
+                {
+                    _secondaryChannelLatchTimer = 0.45f;
+                }
+                bool wantChannel = secondaryHeld || _secondaryChannelLatchTimer > 0f;
+                if (wantChannel)
                 {
                     Vector3 aimPoint = ResolveAimPoint();
                     isChannelingNow = _activeWeapon.TrySecondaryChannel(transform, aimPoint, _orbitCam, dt, this);
@@ -296,9 +482,16 @@ namespace Orcos4.Gameplay
                             _coop.QueueAttackFxEvent(_activeWeaponIndex, true, aimPoint);
                         }
                     }
-                    else if (_locomotion != null)
+                    else
                     {
-                        _locomotion.SetChannelingAnim(false);
+                        _secondaryChannelLatchTimer = 0f;
+                        if (_locomotion != null) _locomotion.SetChannelingAnim(false);
+                        if (secondaryPressed && _noManaToastCooldown <= 0f)
+                        {
+                            _noManaToastCooldown = 1.2f;
+                            if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                            if (_hud != null) _hud.ShowToast("Sin maná para llamarada", new Color(0.22f, 0.90f, 1.0f, 1f), 1.2f);
+                        }
                     }
                 }
                 else
@@ -312,11 +505,23 @@ namespace Orcos4.Gameplay
             }
             else if (secondaryPressed && _activeWeapon.CanSecondary)
             {
-                Vector3 aimPoint = ResolveAimPoint();
-                if (_activeWeapon.TrySecondaryAttack(transform, aimPoint, _orbitCam))
+                float manaCost = _activeWeapon.secondaryManaCost;
+                if (manaCost > 0f && !TryConsumeMana(manaCost))
                 {
-                    FaceAimAndTriggerAnim(aimPoint);
-                    if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, true, aimPoint);
+                    if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                    if (_hud != null)
+                    {
+                        _hud.ShowToast("Sin maná", new Color(0.22f, 0.90f, 1.0f, 1f), 1.25f);
+                    }
+                }
+                else
+                {
+                    Vector3 aimPoint = ResolveAimPoint();
+                    if (_activeWeapon.TrySecondaryAttack(transform, aimPoint, _orbitCam))
+                    {
+                        FaceAimAndTriggerAnim(aimPoint);
+                        if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, true, aimPoint);
+                    }
                 }
             }
 

@@ -5,12 +5,12 @@ namespace Orcos4.Gameplay
 {
     /// <summary>
     /// [7] Trampa de Pinchos (150 Oro): Steel floor grate (2.4x2.4m) with 16 animated metallic spikes
-    /// that shoot upward on trigger (60 AoE damage + spark burst, 3.0s cooldown).
+    /// that shoot upward on trigger (75 AoE damage + spark burst, 2.0s cooldown).
     /// </summary>
     public class SpikeTrap : TrapBase
     {
         [Header("Spike Trap Stats")]
-        public float damage = 60f;
+        public float damage = 75f;
         public Vector3 detectHalfExtents = new Vector3(1.15f, 0.95f, 1.15f);
         public Transform spikesGroup;
         public float retractedY = -0.32f;
@@ -22,8 +22,10 @@ namespace Orcos4.Gameplay
         {
             trapName = "Pinchos";
             trapKind = TrapKind.FloorSpikes;
-            goldCost = 150;
-            cooldown = 3.0f;
+            if (goldCost <= 0) goldCost = 150;
+            // Upgrade legacy prefab defaults (cooldown 3.0s / damage 60) without clobbering custom Inspector values
+            if (cooldown <= 0f || Mathf.Approximately(cooldown, 3.0f)) cooldown = 2.0f;
+            if (damage <= 0f || Mathf.Approximately(damage, 60f)) damage = 75f;
             footprintRadius = 1.2f;
 
             if (spikesGroup == null)
@@ -75,7 +77,7 @@ namespace Orcos4.Gameplay
 
             foreach (var enemy in enemies)
             {
-                enemy.TakeHit(damage, Vector3.up * 2.4f);
+                enemy.TakeHit(damage, Vector3.up * 1.5f);
             }
 
             GameplayVfx.SpawnImpactBurst(

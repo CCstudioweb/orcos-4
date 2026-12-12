@@ -12571,6 +12571,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Gameplay.PracticeEnemyDummy
   enemyName: "Mu\xF1eco de Pr\xE1ctica"
   maxHealth: 100
+  isHeavy: 0
+  isBoss: 0
   waterSurfaceY: 0
   respawnDelay: 3
   enablePatrol: 0
@@ -13048,6 +13050,8 @@ MonoBehaviour:
   coopManager: {fileID: 37631795}
   squadSwitcher: {fileID: 0}
   orbitCamera: {fileID: 0}
+  waveManager: {fileID: 0}
+  audioSettings: {fileID: 0}
   openLobbyOnStart: 1
   autoRefreshInterval: 8
 --- !u!114 &37631795
@@ -256456,6 +256460,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Gameplay.PracticeEnemyDummy
   enemyName: "Mu\xF1eco de Pr\xE1ctica"
   maxHealth: 100
+  isHeavy: 0
+  isBoss: 0
   waterSurfaceY: 0
   respawnDelay: 3
   enablePatrol: 0
@@ -385716,7 +385722,8 @@ MonoBehaviour:
   orcBrutePrefab: {fileID: 3523475943779671664, guid: f1d78ff13e5c7d94ba03485b4526725d, type: 3}
   startingGold: 700
   maxRiftHealth: 20
-  prepDuration: 12
+  allReadyCountdownSeconds: 3
+  partialReadyCountdownSeconds: 20
   waveClearBonusGold: 150
   totalWaves: 5
   waypointsRootName: 06_Waypoints_And_Spawns
@@ -604644,6 +604651,7 @@ MonoBehaviour:
   meleeWeaponPrefab: {fileID: 4609059986863069647, guid: 379f06cae593379469e64c044b966b13, type: 3}
   magicWeaponPrefab: {fileID: 6328192688810477325, guid: c94191e303dc00d4ea25f41baaaffccb, type: 3}
   giantCigaretteWeaponPrefab: {fileID: 3766585903436620830, guid: 772c420f5b0577d46a484b42cc291cfe, type: 3}
+  navajillaWeaponPrefab: {fileID: 5836631623181600814, guid: b438dd0b23fb1214cbfcef340bbd520d, type: 3}
   orbitCamera: {fileID: 2140865627}
   spawnPoint: {fileID: 1679811843}
 --- !u!4 &1918604554
@@ -654625,6 +654633,8 @@ MonoBehaviour:
   waveManager: {fileID: 1228835138}
   trapPlacer: {fileID: 600773715}
   coopManager: {fileID: 37631795}
+  coopLobbyUI: {fileID: 0}
+  audioSettings: {fileID: 0}
 --- !u!114 &2076352362
 MonoBehaviour:
   m_ObjectHideFlags: 0

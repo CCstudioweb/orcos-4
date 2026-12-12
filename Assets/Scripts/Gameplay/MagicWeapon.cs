@@ -48,12 +48,22 @@ namespace Orcos4.Gameplay
 
         private void Awake()
         {
-            weaponDisplayName = "Arcane Staff";
+            if (string.IsNullOrEmpty(weaponDisplayName) || weaponDisplayName == "Starter Weapon")
+            {
+                weaponDisplayName = "Arcane Staff";
+            }
             category = WeaponCategory.Magic;
-            primaryAbilityName = "Arcane Bolt";
-            secondaryAbilityName = "Frost Nova Blast";
-            primaryCooldown = 0.26f;
-            secondaryCooldown = 3.2f;
+            if (string.IsNullOrEmpty(primaryAbilityName) || primaryAbilityName == "Attack")
+            {
+                primaryAbilityName = "Arcane Bolt";
+            }
+            if (string.IsNullOrEmpty(secondaryAbilityName) || secondaryAbilityName == "Special")
+            {
+                secondaryAbilityName = "Frost Nova Blast";
+            }
+            if (primaryCooldown <= 0f || Mathf.Approximately(primaryCooldown, 0.35f)) primaryCooldown = 0.26f;
+            if (secondaryCooldown <= 0f || secondaryCooldown < 4.5f) secondaryCooldown = 5.0f;
+            if (secondaryManaCost <= 0f) secondaryManaCost = 35f;
 
             if (muzzleSocket == null)
             {
@@ -165,18 +175,27 @@ namespace Orcos4.Gameplay
             if (shotDir.sqrMagnitude < 0.01f) shotDir = owner.forward;
             shotDir.Normalize();
 
+            var combat = owner.GetComponent<HeroCombatAndLoadout>();
+            float damageMult = combat != null
+                ? combat.GetMagicDamageMultiplier() * combat.ConsumeNachoThirdHitMultiplier()
+                : 1f;
+
             var boltGo = new GameObject("ArcaneBolt_Projectile");
             boltGo.transform.position = spawnPos;
             var bolt = boltGo.AddComponent<MagicBoltProjectile>();
             bolt.speed = boltSpeed;
-            bolt.damage = boltDamage;
+            bolt.damage = boltDamage * damageMult;
             bolt.knockback = boltKnockback;
             bolt.Initialize(owner, shotDir);
 
             // Crisp crystal tip flash synchronized to projectile release
             GameplayVfx.SpawnImpactBurst(spawnPos, new Color(0.25f, 0.94f, 1.0f), new Color(1.0f, 0.85f, 0.30f), 6, 4.4f);
 
-            if (orbitCam != null) orbitCam.AddShake(0.08f);
+            if (orbitCam != null)
+            {
+                orbitCam.AddShake(0.08f);
+                orbitCam.AddRecoilKick(1.35f, 1.45f);
+            }
         }
 
         protected override void OnSecondaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
@@ -251,10 +270,22 @@ namespace Orcos4.Gameplay
 
             Collider[] cols = Physics.OverlapSphere(blastCenter + Vector3.up * 0.8f, blastRadius, ~0, QueryTriggerInteraction.Ignore);
             var hitEnemies = new HashSet<IDamageableEnemy>();
+            bool multResolved = false;
+            float damageMult = 1f;
             for (int i = 0; i < cols.Length; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
                 if (enemy == null || enemy.IsDead || !hitEnemies.Add(enemy)) continue;
+
+                if (!multResolved)
+                {
+                    multResolved = true;
+                    var combat = owner.GetComponent<HeroCombatAndLoadout>();
+                    if (combat != null)
+                    {
+                        damageMult = combat.GetMagicDamageMultiplier() * combat.ConsumeNachoThirdHitMultiplier();
+                    }
+                }
 
                 Vector3 radial = enemy.EnemyTransform.position - blastCenter;
                 radial.y = 0f;
@@ -267,13 +298,14 @@ namespace Orcos4.Gameplay
                 radial.Normalize();
 
                 Vector3 impulse = radial * blastRadialKnockback + Vector3.up * blastUpwardLaunch;
-                enemy.TakeHit(blastDamage, impulse, frostSlowDuration, frostSlowMultiplier);
+                enemy.TakeHit(blastDamage * damageMult, impulse, frostSlowDuration, frostSlowMultiplier);
                 GameplayVfx.SpawnImpactBurst(enemy.EnemyTransform.position + Vector3.up * 1.1f, frost, Color.white, 10, 8.5f);
             }
 
             if (orbitCam != null)
             {
                 orbitCam.AddShake(hitEnemies.Count > 0 ? 0.44f : 0.22f);
+                orbitCam.AddRecoilKick(hitEnemies.Count > 0 ? 2.4f : 1.7f, hitEnemies.Count > 0 ? 2.8f : 1.9f);
             }
         }
 

@@ -21,9 +21,10 @@ namespace Orcos4.Gameplay
         public string primaryAbilityName = "Attack";
         public string secondaryAbilityName = "Special";
 
-        [Header("Cooldowns")]
+        [Header("Cooldowns & Mana")]
         public float primaryCooldown = 0.35f;
         public float secondaryCooldown = 2.4f;
+        public float secondaryManaCost = 0f;
 
         [Header("Socket Alignment")]
         public Vector3 gripPositionOffset = Vector3.zero;

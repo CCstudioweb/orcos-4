@@ -3,12 +3,14 @@ using UnityEngine;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// [9] Alquitran (125 Oro): Bubbling dark tar floor tile (2.6x2.6m) that slows all enemies crossing it by 55%.
+    /// [9] Alquitrán (125 Oro): Bubbling dark tar floor tile (2.6x2.6m) that slows enemies crossing it
+    /// and coats them in Tar for the +35% Fire/Burn combo synergy!
     /// </summary>
     public class TarTrap : TrapBase
     {
         [Header("Tar Trap Stats")]
         public float slowMultiplier = 0.45f; // 55% slow!
+        public float slowDuration = 0.65f;
         public Vector3 detectHalfExtents = new Vector3(1.30f, 0.85f, 1.30f);
         public Transform bubblesGroup;
 
@@ -19,7 +21,8 @@ namespace Orcos4.Gameplay
         {
             trapName = "Alquitrán";
             trapKind = TrapKind.Tar;
-            goldCost = 125;
+            if (goldCost <= 0) goldCost = 125;
+            if (slowDuration <= 0.05f) slowDuration = 0.65f;
             cooldown = 0f;
             footprintRadius = 1.25f;
 
@@ -52,7 +55,8 @@ namespace Orcos4.Gameplay
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
                 if (enemy != null && !enemy.IsDead)
                 {
-                    enemy.ApplyContinuousSlow(slowMultiplier, 0.35f);
+                    enemy.ApplyTar(slowDuration, slowMultiplier);
+                    enemy.ApplyContinuousSlow(slowMultiplier, slowDuration);
                 }
             }
         }
