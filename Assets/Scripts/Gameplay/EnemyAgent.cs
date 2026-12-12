@@ -163,6 +163,17 @@ namespace Orcos4.Gameplay
             }
         }
 
+        /// <summary>
+        /// Smoothly updates a living enemy's route mid-march when the player places or removes barricades!
+        /// </summary>
+        public void UpdateDynamicRoute(Vector3[] newWaypoints)
+        {
+            if (_isDead || _isRagdolled || newWaypoints == null || newWaypoints.Length < 2) return;
+            _routeWaypoints = newWaypoints;
+            _currentWaypointIndex = 1;
+            _stillTimer = 0f;
+        }
+
         private void CacheAnimatorParams()
         {
             _speedHash = Animator.StringToHash("Speed");

@@ -47,6 +47,11 @@ namespace Orcos4.Gameplay
             if (_health <= 0f)
             {
                 _isDestroyed = true;
+                var pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
+                if (pathfinder != null)
+                {
+                    pathfinder.RefreshBarricadesAndRoutes(true, this);
+                }
                 GameplayVfx.SpawnImpactBurst(transform.position + Vector3.up * 0.8f, new Color(0.60f, 0.36f, 0.16f), new Color(0.85f, 0.85f, 0.90f), 16, 7.5f);
                 Destroy(gameObject);
             }

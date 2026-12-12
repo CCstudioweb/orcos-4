@@ -53,11 +53,18 @@ namespace Orcos4.Gameplay
         private float _spawnTimer;
         private int _spawnIndex;
 
-        private readonly Queue<GameObject> _spawnQueue = new Queue<GameObject>();
+        private struct SpawnOrder
+        {
+            public GameObject Prefab;
+            public int SpawnPortalIndex; // 0 = Barco DORIMAR / Gasolinera, 1 = Plataformas Jet Ski Tours (Wave 2+)
+        }
+
+        private readonly Queue<SpawnOrder> _spawnQueue = new Queue<SpawnOrder>();
         private readonly List<EnemyAgent> _activeEnemies = new List<EnemyAgent>();
         private readonly List<GameObject> _playerPlacedTraps = new List<GameObject>();
 
         private Vector3[] _activeRoute;
+        private SalouPortPathfinder _pathfinder;
         private PlaytestHUD _hud;
         private SalouCoopManager _coop;
         private int _nextEnemyNetId = 1;
@@ -79,6 +86,11 @@ namespace Orcos4.Gameplay
         private void Start()
         {
             _hud = FindAnyObjectByType<PlaytestHUD>();
+            _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
+            if (_pathfinder == null)
+            {
+                _pathfinder = gameObject.AddComponent<SalouPortPathfinder>();
+            }
             BindCoopManager();
             ResolveRouteFromScene();
             StartFreshMatch();
@@ -230,73 +242,100 @@ namespace Orcos4.Gameplay
             _spawnTimer = 0.25f;
             _spawnIndex = 0;
 
+            if (_pathfinder != null)
+            {
+                _pathfinder.RefreshBarricadesAndRoutes(false);
+            }
+
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
-                _hud.ShowToast($"¡OLEADA {waveNum} / {totalWaves} DESDE BARCO DORIMAR!", new Color(1.0f, 0.56f, 0.18f));
+                string msg = waveNum >= 2
+                    ? $"¡OLEADA {waveNum} / {totalWaves} — DORIMAR + PLATAFORMAS JET SKI TOURS!"
+                    : $"¡OLEADA {waveNum} / {totalWaves} DESDE BARCO DORIMAR!";
+                _hud.ShowToast(msg, new Color(1.0f, 0.56f, 0.18f), 2.8f);
             }
         }
 
         private void BuildWaveSpawnQueue(int waveNum)
         {
-            // 5 escalating Orcs Must Die! horde waves mixing Imp Runners, Puglin Goblins, Orc Warriors, and Orc Brutes
+            // Wave 1: Barco DORIMAR / Gasolinera only (portal 0).
+            // Wave 2+: Dual-front assault from BOTH Barco DORIMAR (0) AND Jet Ski Tours Platforms (1)!
             switch (waveNum)
             {
                 case 1:
-                    // Action-packed Wave 1 (20 enemies total!)
-                    EnqueueBurst(impRunnerPrefab, 6);
-                    EnqueueBurst(puglinGoblinPrefab, 5);
-                    EnqueueBurst(orcWarriorPrefab, 3);
-                    EnqueueBurst(impRunnerPrefab, 3);
-                    EnqueueBurst(puglinGoblinPrefab, 3);
+                    // Action-packed Wave 1 (20 enemies from Gasolinera / Dorimar!)
+                    EnqueueBurst(impRunnerPrefab, 6, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 5, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3, 0);
+                    EnqueueBurst(impRunnerPrefab, 3, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 3, 0);
                     break;
                 case 2:
-                    // Wave 2 (26 enemies)
-                    EnqueueBurst(impRunnerPrefab, 6);
-                    EnqueueBurst(puglinGoblinPrefab, 6);
-                    EnqueueBurst(orcWarriorPrefab, 5);
-                    EnqueueBurst(impRunnerPrefab, 5);
-                    EnqueueBurst(puglinGoblinPrefab, 4);
+                    // Wave 2 (26 enemies: Dorimar + NEW Jet Ski Tours Platforms flank!)
+                    EnqueueBurst(impRunnerPrefab, 4, 0);
+                    EnqueueBurst(impRunnerPrefab, 3, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 4, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 3, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3, 0);
+                    EnqueueBurst(orcWarriorPrefab, 2, 1);
+                    EnqueueBurst(impRunnerPrefab, 3, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 4, 1);
                     break;
                 case 3:
-                    // Wave 3 (30 enemies + first Orc Brutes)
-                    EnqueueBurst(impRunnerPrefab, 7);
-                    EnqueueBurst(orcWarriorPrefab, 5);
-                    EnqueueBurst(puglinGoblinPrefab, 7);
-                    EnqueueBurst(orcBrutePrefab, 2);
-                    EnqueueBurst(orcWarriorPrefab, 4);
-                    EnqueueBurst(impRunnerPrefab, 5);
+                    // Wave 3 (30 enemies + first Orc Brutes on both fronts)
+                    EnqueueBurst(impRunnerPrefab, 4, 0);
+                    EnqueueBurst(impRunnerPrefab, 3, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3, 0);
+                    EnqueueBurst(orcWarriorPrefab, 2, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 4, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 3, 1);
+                    EnqueueBurst(orcBrutePrefab, 1, 0);
+                    EnqueueBurst(orcBrutePrefab, 1, 1);
+                    EnqueueBurst(orcWarriorPrefab, 4, 0);
+                    EnqueueBurst(impRunnerPrefab, 5, 1);
                     break;
                 case 4:
                     // Wave 4 (36 enemies)
-                    EnqueueBurst(impRunnerPrefab, 8);
-                    EnqueueBurst(orcWarriorPrefab, 6);
-                    EnqueueBurst(orcBrutePrefab, 2);
-                    EnqueueBurst(puglinGoblinPrefab, 8);
-                    EnqueueBurst(orcWarriorPrefab, 5);
-                    EnqueueBurst(orcBrutePrefab, 2);
-                    EnqueueBurst(impRunnerPrefab, 5);
+                    EnqueueBurst(impRunnerPrefab, 4, 0);
+                    EnqueueBurst(impRunnerPrefab, 4, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3, 1);
+                    EnqueueBurst(orcBrutePrefab, 1, 0);
+                    EnqueueBurst(orcBrutePrefab, 1, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 4, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 4, 1);
+                    EnqueueBurst(orcWarriorPrefab, 5, 0);
+                    EnqueueBurst(orcBrutePrefab, 2, 1);
+                    EnqueueBurst(impRunnerPrefab, 5, 0);
                     break;
                 default:
-                    // Wave 5: Massive Port de Salou Final Horde (44 enemies!)
-                    EnqueueBurst(impRunnerPrefab, 9);
-                    EnqueueBurst(orcWarriorPrefab, 7);
-                    EnqueueBurst(orcBrutePrefab, 3);
-                    EnqueueBurst(puglinGoblinPrefab, 9);
-                    EnqueueBurst(orcWarriorPrefab, 6);
-                    EnqueueBurst(impRunnerPrefab, 7);
-                    EnqueueBurst(orcBrutePrefab, 3);
+                    // Wave 5: Massive Port de Salou Final Horde (44 enemies from both portals!)
+                    EnqueueBurst(impRunnerPrefab, 5, 0);
+                    EnqueueBurst(impRunnerPrefab, 4, 1);
+                    EnqueueBurst(orcWarriorPrefab, 4, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3, 1);
+                    EnqueueBurst(orcBrutePrefab, 2, 0);
+                    EnqueueBurst(orcBrutePrefab, 1, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 5, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 4, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3, 1);
+                    EnqueueBurst(impRunnerPrefab, 4, 0);
+                    EnqueueBurst(impRunnerPrefab, 3, 1);
+                    EnqueueBurst(orcBrutePrefab, 2, 0);
+                    EnqueueBurst(orcBrutePrefab, 1, 1);
                     break;
             }
         }
 
-        private void EnqueueBurst(GameObject prefab, int count)
+        private void EnqueueBurst(GameObject prefab, int count, int spawnPortalIndex)
         {
             GameObject chosen = prefab ?? orcWarriorPrefab ?? puglinGoblinPrefab ?? impRunnerPrefab ?? orcBrutePrefab;
             if (chosen == null) return;
             for (int i = 0; i < count; i++)
             {
-                _spawnQueue.Enqueue(chosen);
+                _spawnQueue.Enqueue(new SpawnOrder { Prefab = chosen, SpawnPortalIndex = spawnPortalIndex });
             }
         }
 
@@ -310,18 +349,35 @@ namespace Orcos4.Gameplay
             float interval = Mathf.Max(0.42f, 0.88f - (_currentWave - 1) * 0.11f);
             _spawnTimer = interval;
 
-            GameObject prefab = _spawnQueue.Dequeue();
+            SpawnOrder order = _spawnQueue.Dequeue();
             _enemiesLeftToSpawn = _spawnQueue.Count;
-            SpawnEnemyOnDorimarRoute(prefab);
+            SpawnEnemyOnPortal(order.Prefab, order.SpawnPortalIndex);
         }
 
-        private void SpawnEnemyOnDorimarRoute(GameObject prefab)
+        private void SpawnEnemyOnPortal(GameObject prefab, int portalIndex)
         {
-            if (prefab == null || _activeRoute == null || _activeRoute.Length < 2) return;
+            if (prefab == null) return;
 
-            // Slight lateral jitter at the Barco DORIMAR / Gasolinera spawn so enemies fan out naturally
-            Vector3 startPos = _activeRoute[0] + new Vector3(UnityEngine.Random.Range(-1.4f, 1.4f), 0.05f, UnityEngine.Random.Range(-1.4f, 1.4f));
-            Vector3 lookDir = _activeRoute[1] - _activeRoute[0];
+            Vector3[] route = null;
+            if (_pathfinder != null)
+            {
+                _pathfinder.EnsureBaked();
+                route = portalIndex == 1 ? _pathfinder.CachedJetSkiRoute : _pathfinder.CachedDorimarRoute;
+                if (route == null || route.Length < 2)
+                {
+                    Vector3 fallbackStart = portalIndex == 1 ? _pathfinder.JetSkiSpawnPos : _pathfinder.DorimarSpawnPos;
+                    route = _pathfinder.ComputeRouteFrom(fallbackStart);
+                }
+            }
+            if (route == null || route.Length < 2)
+            {
+                route = _activeRoute;
+            }
+            if (route == null || route.Length < 2) return;
+
+            float jitter = portalIndex == 1 ? 0.55f : 1.15f;
+            Vector3 startPos = route[0] + new Vector3(UnityEngine.Random.Range(-jitter, jitter), 0.05f, UnityEngine.Random.Range(-jitter, jitter));
+            Vector3 lookDir = route[1] - route[0];
             lookDir.y = 0f;
             Quaternion startRot = lookDir.sqrMagnitude > 0.001f
                 ? Quaternion.LookRotation(lookDir.normalized, Vector3.up)
@@ -334,12 +390,13 @@ namespace Orcos4.Gameplay
                 agent.netId = _nextEnemyNetId++;
                 agent.enemyTypeIndex = ResolveEnemyTypeIndex(prefab);
                 agent.isRemoteControlled = false;
-                float track = ((_spawnIndex++ % 3) - 1) * 0.78f;
-                agent.InitializeRoute(_activeRoute, this, track);
+                float track = ((_spawnIndex++ % 3) - 1) * (portalIndex == 1 ? 0.42f : 0.72f);
+                agent.InitializeRoute(route, this, track);
                 _activeEnemies.Add(agent);
             }
 
-            GameplayVfx.SpawnImpactBurst(startPos + Vector3.up * 0.8f, new Color(0.85f, 0.25f, 0.20f), new Color(1.0f, 0.72f, 0.20f), 6, 4.0f);
+            Color fxCol = portalIndex == 1 ? new Color(0.0f, 0.78f, 0.95f) : new Color(0.85f, 0.25f, 0.20f);
+            GameplayVfx.SpawnImpactBurst(startPos + Vector3.up * 0.8f, fxCol, new Color(1.0f, 0.72f, 0.20f), 6, 4.0f);
         }
 
         private void CompleteCurrentWave()

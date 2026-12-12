@@ -52,10 +52,34 @@ namespace Orcos4.Gameplay
         public Transform tipSocket;
         public float comboResetWindow = 1.25f;
 
+        [Header("Animation & Impact Synchronization")]
+        public float swingAnimDuration = 0.44f;
+        public float thrustAnimDuration = 0.38f;
+        [Range(0.15f, 0.50f)] public float windupEndNormalized = 0.34f;
+        [Range(0.45f, 0.78f)] public float strikeEndNormalized = 0.58f;
+        [Range(0.25f, 0.52f)] public float swingContactStartNormalized = 0.38f;
+        [Range(0.25f, 0.52f)] public float thrustContactStartNormalized = 0.34f;
+        public float tipContactRadius = 0.95f;
+
         private int _comboStep;
         private float _comboResetTimer;
         private float _channelDamageTimer;
         private bool _isActivelyBlowing;
+
+        // Live scheduled strike window (synchronizes hit impacts, burn ignition & slash VFX with animation apex)
+        private bool _strikeActive;
+        private bool _strikeIsThrust;
+        private float _strikeElapsed;
+        private float _strikeDuration;
+        private bool _strikeVfxSpawned;
+        private bool _strikeHitShakePlayed;
+        private bool _strikeMissShakePlayed;
+        private Transform _strikeOwner;
+        private ThirdPersonOrbitCamera _strikeOrbitCam;
+        private Vector3 _strikeAimDir = Vector3.forward;
+        private Vector3 _lastTipWorldPos;
+        private bool _hasLastTipWorldPos;
+        private readonly HashSet<IDamageableEnemy> _strikeHitEnemies = new HashSet<IDamageableEnemy>();
 
         // Real ParticleSystem rigs attached to the lit tip (zero primitive cubes/spheres!)
         private Transform _tipVfxRoot;
@@ -81,7 +105,7 @@ namespace Orcos4.Gameplay
             category = WeaponCategory.Melee;
             primaryAbilityName = "Swing / Estocada";
             secondaryAbilityName = "Llamarada (Maná)";
-            primaryCooldown = 0.42f;
+            primaryCooldown = 0.44f;
             secondaryCooldown = 0.25f;
 
             if (tipSocket == null)
@@ -98,6 +122,8 @@ namespace Orcos4.Gameplay
 
         private void OnDisable()
         {
+            CancelPendingStrike();
+            CancelProceduralMotion();
             StopSecondaryChannel();
             SetParticlePlaying(_ambientSmokePs, false);
             SetParticlePlaying(_ambientEmberPs, false);
@@ -139,11 +165,12 @@ namespace Orcos4.Gameplay
                 _attackLightFlash = Mathf.Max(0f, _attackLightFlash - dt * 4.5f);
             }
 
+            UpdateActiveStrike(dt);
             UpdateTipLightAndAim(dt);
         }
 
         // =====================================================================
-        //  LMB PRIMARY: ALTERNATING FIERY SWING + FIRE-POKE THRUST COMBO
+        //  LMB PRIMARY: SYNCHRONIZED 3-PHASE FIERY SWING + FIRE-POKE THRUST
         // =====================================================================
 
         protected override void OnPrimaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
@@ -151,6 +178,7 @@ namespace Orcos4.Gameplay
             if (owner == null) return;
 
             StopSecondaryChannel();
+            CancelPendingStrike();
             EnsureParticleRigs();
 
             Vector3 origin = owner.position + Vector3.up * 1.15f;
@@ -163,53 +191,166 @@ namespace Orcos4.Gameplay
             bool isThrustHit = (_comboStep == 1);
             _comboStep = (_comboStep + 1) % 2;
             _comboResetTimer = comboResetWindow;
-            _attackLightFlash = 1.0f;
 
             var loco = owner.GetComponent<HeroLocomotionController>();
-            Vector3 tipPos = GetLitTipPosition();
-            int hits;
+            float windupEnd = Mathf.Clamp(windupEndNormalized, 0.15f, 0.50f);
+            float strikeEnd = Mathf.Clamp(strikeEndNormalized, windupEnd + 0.12f, 0.80f);
+            float animDuration;
 
             if (!isThrustHit)
             {
                 // HIT 1: WIDE FIERY HORIZONTAL SWING ("Barrido de Fuego")!
+                // 0.00 -> 0.34: cock cigarette back-right; 0.34 -> 0.58: whip glowing tip across crosshair; 0.58 -> 1.00: follow-through & recover.
                 if (loco != null)
                 {
                     loco.RequestMeleeSwingForCurrentFrame();
                 }
 
-                // Bold, unmistakable horizontal fiery sweep motion on the Giant Cigarette itself!
-                PlayProceduralSwing(
-                    new Vector3(-0.08f, 0.14f, 0.26f),
-                    new Vector3(68f, -108f, 52f),
-                    0.30f,
-                    false);
-
-                GameplayVfx.SpawnFireSlashArc(origin, attackDir, swingRange, swingArcDegrees, reverseSweep: false);
-                GameplayVfx.SpawnFireImpactBurst(tipPos + attackDir * 0.35f, flameCount: 5, sparkCount: 10);
-
-                hits = ApplyFireSwingHit(owner, origin, attackDir);
-                if (orbitCam != null)
-                {
-                    orbitCam.AddShake(hits > 0 ? 0.24f : 0.08f);
-                }
+                animDuration = Mathf.Max(0.24f, swingAnimDuration);
+                PlayProceduralThreePhase(
+                    windupPos: new Vector3(0.10f, -0.10f, -0.10f),
+                    windupEuler: new Vector3(-24f, 38f, -26f),
+                    strikePos: new Vector3(-0.08f, 0.22f, 0.28f),
+                    strikeEuler: new Vector3(64f, -86f, 44f),
+                    followThroughPos: new Vector3(-0.18f, 0.14f, 0.20f),
+                    followThroughEuler: new Vector3(76f, -118f, 58f),
+                    duration: animDuration,
+                    windupEnd: windupEnd,
+                    strikeEnd: strikeEnd);
             }
             else
             {
                 // HIT 2: SNAPPY FORWARD FIRE-POKE THRUST ("Estocada de Piti")!
                 // Hero plays TriggerThrust (Punch_Cross) automatically via HeroCombatAndLoadout!
-                PlayProceduralThrust(
-                    new Vector3(0f, -0.26f, -0.06f),
-                    new Vector3(0f, 0.68f, 0.14f),
-                    new Vector3(32f, 0f, -10f),
-                    0.30f);
+                // 0.00 -> 0.34: draw shaft straight back; 0.34 -> 0.58: explosive forward jab along aim vector; 0.58 -> 1.00: retract cleanly.
+                animDuration = Mathf.Max(0.22f, thrustAnimDuration);
+                PlayProceduralThreePhase(
+                    windupPos: new Vector3(0.02f, -0.32f, -0.08f),
+                    windupEuler: new Vector3(14f, 4f, -4f),
+                    strikePos: new Vector3(0f, 0.72f, 0.18f),
+                    strikeEuler: new Vector3(34f, -2f, -10f),
+                    followThroughPos: new Vector3(0f, 0.78f, 0.20f),
+                    followThroughEuler: new Vector3(38f, -4f, -12f),
+                    duration: animDuration,
+                    windupEnd: windupEnd,
+                    strikeEnd: strikeEnd);
+            }
 
-                GameplayVfx.SpawnFireThrustBurst(tipPos, attackDir, thrustRange);
+            // Schedule live strike contact window (no frame-0 damage — hits land when the lit tip sweeps/jabs across enemies!)
+            _strikeActive = true;
+            _strikeIsThrust = isThrustHit;
+            _strikeElapsed = 0f;
+            _strikeDuration = animDuration;
+            _strikeVfxSpawned = false;
+            _strikeHitShakePlayed = false;
+            _strikeMissShakePlayed = false;
+            _strikeOwner = owner;
+            _strikeOrbitCam = orbitCam;
+            _strikeAimDir = attackDir;
+            _strikeHitEnemies.Clear();
+            _lastTipWorldPos = GetLitTipPosition();
+            _hasLastTipWorldPos = true;
+        }
 
-                hits = ApplyFireThrustHit(owner, origin, attackDir);
-                if (orbitCam != null)
+        private void CancelPendingStrike()
+        {
+            _strikeActive = false;
+            _strikeVfxSpawned = false;
+            _strikeHitShakePlayed = false;
+            _strikeMissShakePlayed = false;
+            _strikeOwner = null;
+            _strikeOrbitCam = null;
+            _hasLastTipWorldPos = false;
+            _strikeHitEnemies.Clear();
+        }
+
+        private void UpdateActiveStrike(float dt)
+        {
+            if (!_strikeActive) return;
+
+            if (_strikeOwner == null)
+            {
+                CancelPendingStrike();
+                return;
+            }
+
+            _strikeElapsed += dt;
+            float t = Mathf.Clamp01(_strikeElapsed / Mathf.Max(0.08f, _strikeDuration));
+
+            float windupEnd = Mathf.Clamp(windupEndNormalized, 0.15f, 0.50f);
+            float strikeEnd = Mathf.Clamp(strikeEndNormalized, windupEnd + 0.12f, 0.80f);
+            float contactStart = _strikeIsThrust
+                ? Mathf.Clamp(thrustContactStartNormalized, windupEnd * 0.85f, strikeEnd - 0.05f)
+                : Mathf.Clamp(swingContactStartNormalized, windupEnd, strikeEnd - 0.05f);
+
+            Vector3 tipPos = GetLitTipPosition();
+
+            // Wind-up phase: build glowing ember anticipation without dealing premature damage
+            if (t < contactStart)
+            {
+                float charge = contactStart > 0.001f ? Mathf.Clamp01(t / contactStart) : 1f;
+                _attackLightFlash = Mathf.Max(_attackLightFlash, Mathf.Lerp(0.18f, 0.52f, charge));
+                _lastTipWorldPos = tipPos;
+                _hasLastTipWorldPos = true;
+                return;
+            }
+
+            Vector3 origin = _strikeOwner.position + Vector3.up * 1.15f;
+            Vector3 attackDir = _strikeAimDir;
+            if (attackDir.sqrMagnitude < 0.001f) attackDir = _strikeOwner.forward;
+            attackDir.y = 0f;
+            if (attackDir.sqrMagnitude < 0.001f) attackDir = Vector3.forward;
+            attackDir.Normalize();
+            _lastAimDirection = attackDir;
+
+            // Fire the arc slash / forward lance VFX & ember tip burst at the exact contact onset!
+            if (!_strikeVfxSpawned)
+            {
+                _strikeVfxSpawned = true;
+                _attackLightFlash = 1.0f;
+
+                if (!_strikeIsThrust)
                 {
-                    orbitCam.AddShake(hits > 0 ? 0.32f : 0.11f);
+                    GameplayVfx.SpawnFireSlashArc(origin, attackDir, swingRange, swingArcDegrees, reverseSweep: false);
+                    GameplayVfx.SpawnFireImpactBurst(tipPos + attackDir * 0.25f, flameCount: 6, sparkCount: 12);
                 }
+                else
+                {
+                    GameplayVfx.SpawnFireThrustBurst(tipPos, attackDir, thrustRange);
+                    GameplayVfx.SpawnFireImpactBurst(tipPos + attackDir * 0.20f, flameCount: 5, sparkCount: 10);
+                }
+            }
+
+            // Live multi-frame strike sweep through the active contact phase (guaranteed full sweep on completion frame)
+            float sweepProgress = Mathf.Clamp01((t - contactStart) / Mathf.Max(0.01f, strikeEnd - contactStart));
+            int newHits = !_strikeIsThrust
+                ? ApplyFireSwingSweep(_strikeOwner, origin, attackDir, tipPos, sweepProgress)
+                : ApplyFireThrustSweep(_strikeOwner, origin, attackDir, tipPos, sweepProgress);
+
+            if (newHits > 0 && !_strikeHitShakePlayed)
+            {
+                _strikeHitShakePlayed = true;
+                _attackLightFlash = 1.0f;
+                if (_strikeOrbitCam != null)
+                {
+                    _strikeOrbitCam.AddShake(_strikeIsThrust ? 0.32f : 0.24f);
+                }
+            }
+
+            _lastTipWorldPos = tipPos;
+            _hasLastTipWorldPos = true;
+
+            if (t >= strikeEnd)
+            {
+                if (!_strikeHitShakePlayed && !_strikeMissShakePlayed)
+                {
+                    _strikeMissShakePlayed = true;
+                    if (_strikeOrbitCam != null)
+                    {
+                        _strikeOrbitCam.AddShake(_strikeIsThrust ? 0.10f : 0.07f);
+                    }
+                }
+                _strikeActive = false;
             }
         }
 
@@ -271,6 +412,8 @@ namespace Orcos4.Gameplay
 
             if (!_isActivelyBlowing)
             {
+                CancelPendingStrike();
+                CancelProceduralMotion();
                 _isActivelyBlowing = true;
                 _channelDamageTimer = 0f; // Instant first flame tick on press!
 
@@ -320,30 +463,47 @@ namespace Orcos4.Gameplay
         }
 
         // =====================================================================
-        //  COMBAT HIT DETECTION (SWING CLEAVE, THRUST POKE, FLAMETHROWER CONE)
+        //  COMBAT HIT DETECTION (LIVE SWING SWEEP, THRUST POKE, FLAMETHROWER)
         // =====================================================================
 
-        private int ApplyFireSwingHit(Transform owner, Vector3 origin, Vector3 forward)
+        private int ApplyFireSwingSweep(Transform owner, Vector3 origin, Vector3 forward, Vector3 tipPos, float sweepProgress)
         {
-            Collider[] cols = Physics.OverlapSphere(origin, swingRange, ~0, QueryTriggerInteraction.Ignore);
-            var hitEnemies = new HashSet<IDamageableEnemy>();
-            float minDot = Mathf.Cos(swingArcDegrees * 0.5f * Mathf.Deg2Rad);
+            Collider[] cols = Physics.OverlapSphere(origin, swingRange + 0.45f, ~0, QueryTriggerInteraction.Ignore);
+            float halfArc = swingArcDegrees * 0.5f;
+            float sweptEdgeAngle = Mathf.Lerp(halfArc, -halfArc, sweepProgress);
+            float activeMinAngle = sweepProgress >= 0.98f ? -halfArc : Mathf.Max(-halfArc, sweptEdgeAngle - 18f);
+            float tipRadiusSq = tipContactRadius * tipContactRadius;
+            Vector3 segStart = _hasLastTipWorldPos ? _lastTipWorldPos : tipPos;
+            int newlyHit = 0;
 
             for (int i = 0; i < cols.Length; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy == null || enemy.IsDead || !hitEnemies.Add(enemy)) continue;
+                if (enemy == null || enemy.IsDead || _strikeHitEnemies.Contains(enemy)) continue;
 
-                Vector3 toEnemy = enemy.EnemyTransform.position - owner.position;
+                Vector3 enemyPos = enemy.EnemyTransform.position;
+                Vector3 toEnemy = enemyPos - owner.position;
                 toEnemy.y = 0f;
                 float dist = toEnemy.magnitude;
                 if (dist > swingRange + 0.45f) continue;
 
-                if (dist > 0.75f)
+                Vector3 enemyTorso = enemyPos + Vector3.up * 1.05f;
+                bool touchedByTip = DistancePointToSegmentSq(enemyTorso, segStart, tipPos) <= tipRadiusSq;
+
+                bool inSweptArc;
+                if (dist <= 0.85f)
+                {
+                    inSweptArc = touchedByTip || sweepProgress >= 0.25f;
+                }
+                else
                 {
                     Vector3 dirToEnemy = toEnemy / dist;
-                    if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
+                    float signedAngle = Vector3.SignedAngle(forward, dirToEnemy, Vector3.up);
+                    inSweptArc = (signedAngle <= halfArc + 4f && signedAngle >= activeMinAngle);
                 }
+
+                if (!inSweptArc && !touchedByTip) continue;
+                if (!_strikeHitEnemies.Add(enemy)) continue;
 
                 Vector3 pushDir = dist > 0.1f
                     ? Vector3.Slerp(forward, toEnemy / dist, 0.40f).normalized
@@ -353,35 +513,50 @@ namespace Orcos4.Gameplay
                 enemy.TakeHit(swingDamage, impulse);
                 enemy.ApplyBurn(swingBurnDps, swingBurnDuration);
 
-                Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.05f;
+                Vector3 hitPoint = Vector3.Lerp(enemyTorso, tipPos, 0.22f);
                 GameplayVfx.SpawnFireImpactBurst(hitPoint, flameCount: 7, sparkCount: 12);
+                newlyHit++;
             }
 
-            return hitEnemies.Count;
+            return newlyHit;
         }
 
-        private int ApplyFireThrustHit(Transform owner, Vector3 origin, Vector3 forward)
+        private int ApplyFireThrustSweep(Transform owner, Vector3 origin, Vector3 forward, Vector3 tipPos, float sweepProgress)
         {
             Vector3 probeCenter = origin + forward * (thrustRange * 0.50f);
-            Collider[] cols = Physics.OverlapSphere(probeCenter, thrustRange * 0.62f, ~0, QueryTriggerInteraction.Ignore);
-            var hitEnemies = new HashSet<IDamageableEnemy>();
+            Collider[] cols = Physics.OverlapSphere(probeCenter, thrustRange * 0.65f, ~0, QueryTriggerInteraction.Ignore);
             float minDot = Mathf.Cos(thrustHalfAngleDegrees * Mathf.Deg2Rad);
+            float activeReach = Mathf.Lerp(thrustRange * 0.48f, thrustRange + 0.45f, Mathf.Clamp01(sweepProgress * 1.25f));
+            float tipRadiusSq = tipContactRadius * tipContactRadius;
+            Vector3 segStart = _hasLastTipWorldPos ? _lastTipWorldPos : tipPos;
+            int newlyHit = 0;
 
             for (int i = 0; i < cols.Length; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy == null || enemy.IsDead || !hitEnemies.Add(enemy)) continue;
+                if (enemy == null || enemy.IsDead || _strikeHitEnemies.Contains(enemy)) continue;
 
-                Vector3 toEnemy = enemy.EnemyTransform.position - owner.position;
+                Vector3 enemyPos = enemy.EnemyTransform.position;
+                Vector3 toEnemy = enemyPos - owner.position;
                 toEnemy.y = 0f;
                 float dist = toEnemy.magnitude;
                 if (dist > thrustRange + 0.45f) continue;
 
-                if (dist > 0.75f)
+                Vector3 enemyTorso = enemyPos + Vector3.up * 1.05f;
+                bool touchedByTip = DistancePointToSegmentSq(enemyTorso, segStart, tipPos) <= tipRadiusSq;
+
+                bool inThrustCone = dist <= activeReach;
+                if (inThrustCone && dist > 0.75f)
                 {
                     Vector3 dirToEnemy = toEnemy / dist;
-                    if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
+                    if (Vector3.Dot(forward, dirToEnemy) < minDot)
+                    {
+                        inThrustCone = false;
+                    }
                 }
+
+                if (!inThrustCone && !touchedByTip) continue;
+                if (!_strikeHitEnemies.Add(enemy)) continue;
 
                 Vector3 pushDir = dist > 0.1f
                     ? Vector3.Slerp(forward, toEnemy / dist, 0.25f).normalized
@@ -391,11 +566,22 @@ namespace Orcos4.Gameplay
                 enemy.TakeHit(thrustDamage, impulse);
                 enemy.ApplyBurn(thrustBurnDps, thrustBurnDuration);
 
-                Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.05f;
+                Vector3 hitPoint = Vector3.Lerp(enemyTorso, tipPos, 0.25f);
                 GameplayVfx.SpawnFireImpactBurst(hitPoint, flameCount: 9, sparkCount: 16);
+                newlyHit++;
             }
 
-            return hitEnemies.Count;
+            return newlyHit;
+        }
+
+        private static float DistancePointToSegmentSq(Vector3 point, Vector3 a, Vector3 b)
+        {
+            Vector3 ab = b - a;
+            float lenSq = ab.sqrMagnitude;
+            if (lenSq < 0.00001f) return (point - a).sqrMagnitude;
+            float proj = Mathf.Clamp01(Vector3.Dot(point - a, ab) / lenSq);
+            Vector3 closest = a + ab * proj;
+            return (point - closest).sqrMagnitude;
         }
 
         private int ApplyFlamethrowerConeTick(Transform owner, Vector3 origin, Vector3 forward)

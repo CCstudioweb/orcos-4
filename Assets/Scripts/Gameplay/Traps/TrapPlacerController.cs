@@ -42,6 +42,12 @@ namespace Orcos4.Gameplay
         private TrapBase _aimedSellTrap;
         private PlaytestHUD _hud;
         private SalouCoopManager _coop;
+        private SalouPortPathfinder _pathfinder;
+
+        private Vector3 _lastPathCheckPos;
+        private float _lastPathCheckYaw = -999f;
+        private bool _lastPathCheckValid = true;
+        private bool _blockedAllPaths;
 
         public bool IsInPlacementMode => _inPlacementMode;
         public int SelectedSlot => _selectedSlot;
@@ -97,6 +103,7 @@ namespace Orcos4.Gameplay
             if (orbitCamera == null && Camera.main != null) orbitCamera = Camera.main.GetComponent<ThirdPersonOrbitCamera>();
             if (squadSwitcher == null) squadSwitcher = FindAnyObjectByType<HeroSquadSwitcher>();
             _hud = FindAnyObjectByType<PlaytestHUD>();
+            _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
             _coop = FindAnyObjectByType<SalouCoopManager>();
             if (_coop != null)
             {
@@ -143,6 +150,11 @@ namespace Orcos4.Gameplay
             if (waveManager != null)
             {
                 waveManager.RegisterPlayerPlacedTrap(placed);
+            }
+            if (slot == 0)
+            {
+                if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
+                if (_pathfinder != null) _pathfinder.RefreshBarricadesAndRoutes(true);
             }
             return placed;
         }
@@ -297,7 +309,26 @@ namespace Orcos4.Gameplay
             int cost = GetTrapCost(_selectedSlot);
             bool canAfford = waveManager == null || waveManager.Gold >= cost;
 
-            _hasValidPlacement = flatAndDry && clearOfOtherTraps && clearOfHero && canAfford;
+            // Classic Orcs Must Die! Barricade Path Check: allow funneling detours, forbid sealing 100% of paths!
+            _blockedAllPaths = false;
+            bool pathStaysOpen = true;
+            if (_selectedSlot == 0 && flatAndDry && clearOfOtherTraps)
+            {
+                if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
+                if (_pathfinder != null)
+                {
+                    if ((_snappedPos - _lastPathCheckPos).sqrMagnitude > 0.01f || Mathf.Abs(_rotationYaw - _lastPathCheckYaw) > 0.5f)
+                    {
+                        _lastPathCheckPos = _snappedPos;
+                        _lastPathCheckYaw = _rotationYaw;
+                        _lastPathCheckValid = _pathfinder.CanPlaceBarricadeAt(_snappedPos, rot);
+                    }
+                    pathStaysOpen = _lastPathCheckValid;
+                    _blockedAllPaths = !pathStaysOpen;
+                }
+            }
+
+            _hasValidPlacement = flatAndDry && clearOfOtherTraps && clearOfHero && canAfford && pathStaysOpen;
 
             Color tint = _hasValidPlacement
                 ? new Color(0.18f, 0.95f, 0.44f, 0.48f)
@@ -325,7 +356,15 @@ namespace Orcos4.Gameplay
 
         private void TryPlaceSelectedTrap()
         {
-            if (!_hasValidPlacement) return;
+            if (!_hasValidPlacement)
+            {
+                if (_blockedAllPaths)
+                {
+                    if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                    if (_hud != null) _hud.ShowToast("¡No puedes cerrar todos los caminos a la Grieta!", new Color(0.96f, 0.28f, 0.24f), 2.0f);
+                }
+                return;
+            }
 
             GameObject prefab = GetTrapPrefab(_selectedSlot);
             if (prefab == null) return;
@@ -348,6 +387,12 @@ namespace Orcos4.Gameplay
             if (waveManager != null)
             {
                 waveManager.RegisterPlayerPlacedTrap(placed);
+            }
+            if (_selectedSlot == 0)
+            {
+                _lastPathCheckYaw = -999f;
+                if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
+                if (_pathfinder != null) _pathfinder.RefreshBarricadesAndRoutes(true);
             }
             if (_coop != null && _coop.IsInRoom)
             {
@@ -381,8 +426,16 @@ namespace Orcos4.Gameplay
         {
             if (_aimedSellTrap == null) return;
             string soldName = _aimedSellTrap.trapName;
+            var soldBarricade = _aimedSellTrap as BarricadeTrap;
             int refund = _aimedSellTrap.Sell();
             _aimedSellTrap = null;
+
+            if (soldBarricade != null)
+            {
+                _lastPathCheckYaw = -999f;
+                if (_pathfinder == null) _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
+                if (_pathfinder != null) _pathfinder.RefreshBarricadesAndRoutes(true, soldBarricade);
+            }
 
             if (waveManager != null)
             {

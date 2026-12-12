@@ -32,7 +32,7 @@ namespace Orcos4.Gameplay
         protected float PrimaryTimer;
         protected float SecondaryTimer;
 
-        // Procedural weapon swing / thrust / channel motion layered on localTransform
+        // Procedural weapon swing / thrust / 3-phase / channel motion layered on localTransform
         private float _animTimer;
         private float _animDuration;
         private Vector3 _animPosImpulse;
@@ -40,6 +40,15 @@ namespace Orcos4.Gameplay
         private Vector3 _animEulerImpulse;
         private bool _animSpin360;
         private bool _animIsThrust;
+        private bool _animIsThreePhase;
+        private Vector3 _tpWindupPos;
+        private Quaternion _tpWindupRot = Quaternion.identity;
+        private Vector3 _tpStrikePos;
+        private Quaternion _tpStrikeRot = Quaternion.identity;
+        private Vector3 _tpFollowPos;
+        private Quaternion _tpFollowRot = Quaternion.identity;
+        private float _tpWindupEnd = 0.34f;
+        private float _tpStrikeEnd = 0.58f;
 
         private bool _isChannelPoseActive;
         private Vector3 _channelPosOffset;
@@ -132,6 +141,7 @@ namespace Orcos4.Gameplay
             _animTimer = _animDuration;
             _animSpin360 = spin360;
             _animIsThrust = false;
+            _animIsThreePhase = false;
         }
 
         /// <summary>
@@ -147,6 +157,48 @@ namespace Orcos4.Gameplay
             _animTimer = _animDuration;
             _animSpin360 = false;
             _animIsThrust = true;
+            _animIsThreePhase = false;
+        }
+
+        /// <summary>
+        /// Synchronized 3-phase weapon motion:
+        /// 0.0 -> windupEnd: deliberate anticipation wind-up/pull-back;
+        /// windupEnd -> strikeEnd: explosive whip/jab across the strike apex into follow-through;
+        /// strikeEnd -> 1.0: brief settle & smooth recovery back to the base socket pose.
+        /// </summary>
+        protected void PlayProceduralThreePhase(
+            Vector3 windupPos,
+            Vector3 windupEuler,
+            Vector3 strikePos,
+            Vector3 strikeEuler,
+            Vector3 followThroughPos,
+            Vector3 followThroughEuler,
+            float duration,
+            float windupEnd = 0.34f,
+            float strikeEnd = 0.58f)
+        {
+            if (!_basePoseCaptured) CaptureBasePose();
+            _tpWindupPos = windupPos;
+            _tpWindupRot = Quaternion.Euler(windupEuler);
+            _tpStrikePos = strikePos;
+            _tpStrikeRot = Quaternion.Euler(strikeEuler);
+            _tpFollowPos = followThroughPos;
+            _tpFollowRot = Quaternion.Euler(followThroughEuler);
+            _tpWindupEnd = Mathf.Clamp(windupEnd, 0.12f, 0.55f);
+            _tpStrikeEnd = Mathf.Clamp(strikeEnd, _tpWindupEnd + 0.12f, 0.85f);
+            _animDuration = Mathf.Max(0.12f, duration);
+            _animTimer = _animDuration;
+            _animSpin360 = false;
+            _animIsThrust = false;
+            _animIsThreePhase = true;
+        }
+
+        protected void CancelProceduralMotion()
+        {
+            _animTimer = 0f;
+            _animIsThrust = false;
+            _animSpin360 = false;
+            _animIsThreePhase = false;
         }
 
         protected void SetChannelPose(bool active, Vector3 posOffset, Vector3 eulerOffset)
@@ -166,7 +218,59 @@ namespace Orcos4.Gameplay
                 _animTimer = Mathf.Max(0f, _animTimer - dt);
                 float progress = 1f - (_animTimer / _animDuration);
 
-                if (_animIsThrust)
+                if (_animIsThreePhase)
+                {
+                    Vector3 offset;
+                    Quaternion rotOffset;
+                    if (progress < _tpWindupEnd)
+                    {
+                        float u = progress / _tpWindupEnd;
+                        float ease = u * u * (3f - 2f * u);
+                        offset = Vector3.Lerp(Vector3.zero, _tpWindupPos, ease);
+                        rotOffset = Quaternion.Slerp(Quaternion.identity, _tpWindupRot, ease);
+                    }
+                    else if (progress < _tpStrikeEnd)
+                    {
+                        float u = (progress - _tpWindupEnd) / (_tpStrikeEnd - _tpWindupEnd);
+                        if (u < 0.50f)
+                        {
+                            // Explosive acceleration from wind-up into the strike apex
+                            float k = u / 0.50f;
+                            float snap = 1f - (1f - k) * (1f - k) * (1f - k);
+                            offset = Vector3.Lerp(_tpWindupPos, _tpStrikePos, snap);
+                            rotOffset = Quaternion.Slerp(_tpWindupRot, _tpStrikeRot, snap);
+                        }
+                        else
+                        {
+                            // Carry kinetic whip momentum from apex through follow-through
+                            float k = (u - 0.50f) / 0.50f;
+                            float ease = 1f - (1f - k) * (1f - k);
+                            offset = Vector3.Lerp(_tpStrikePos, _tpFollowPos, ease);
+                            rotOffset = Quaternion.Slerp(_tpStrikeRot, _tpFollowRot, ease);
+                        }
+                    }
+                    else
+                    {
+                        float u = (progress - _tpStrikeEnd) / (1f - _tpStrikeEnd);
+                        if (u < 0.18f)
+                        {
+                            // Brief follow-through settle so the strike silhouette reads clearly
+                            offset = _tpFollowPos;
+                            rotOffset = _tpFollowRot;
+                        }
+                        else
+                        {
+                            float k = (u - 0.18f) / 0.82f;
+                            float ease = k * k * (3f - 2f * k);
+                            offset = Vector3.Lerp(_tpFollowPos, Vector3.zero, ease);
+                            rotOffset = Quaternion.Slerp(_tpFollowRot, Quaternion.identity, ease);
+                        }
+                    }
+
+                    transform.localPosition = _baseLocalPos + offset;
+                    transform.localRotation = _baseLocalRot * rotOffset;
+                }
+                else if (_animIsThrust)
                 {
                     // 0.00 -> 0.22: sharp wind-up pullback; 0.22 -> 0.52: explosive forward lunge; 0.52 -> 1.00: smooth snap back
                     Vector3 offset;
