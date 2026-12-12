@@ -66,6 +66,16 @@ namespace Orcos4.Gameplay
         private Vector3[] _activeRoute;
         private SalouPortPathfinder _pathfinder;
         private PlaytestHUD _hud;
+        private AudioSource _announcerSource;
+        private AudioSource _introSource;
+        private AudioSource _enemyBarkSource;
+        private AudioClip _abrirFisuraClip;
+        private AudioClip _introUrgainClip;
+        private readonly AudioClip[] _enemyBarkClips = new AudioClip[4];
+        private int _loadedEnemyBarkCount;
+        private int _lastEnemyBarkIndex = -1;
+        private float _enemyBarkTimer = 3.8f;
+        private bool _hasPlayedMatchIntro;
         private SalouCoopManager _coop;
         private int _nextEnemyNetId = 1;
         private readonly Dictionary<int, EnemyAgent> _remoteEnemiesById = new Dictionary<int, EnemyAgent>();
@@ -91,6 +101,7 @@ namespace Orcos4.Gameplay
             {
                 _pathfinder = gameObject.AddComponent<SalouPortPathfinder>();
             }
+            EnsureAnnouncerAudio();
             BindCoopManager();
             ResolveRouteFromScene();
             StartFreshMatch();
@@ -139,6 +150,7 @@ namespace Orcos4.Gameplay
 
         public void RestartMatch()
         {
+            _hasPlayedMatchIntro = false;
             StartFreshMatch();
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
@@ -181,6 +193,13 @@ namespace Orcos4.Gameplay
             bool lobbyOpen = _coop != null && _coop.IsLobbyOpen;
             bool isRemoteClient = _coop != null && _coop.IsRemoteClient;
 
+            // Play Urgain's iconic Port de Salou intro the instant the player enters the match from the lobby!
+            if (!lobbyOpen && !_hasPlayedMatchIntro)
+            {
+                _hasPlayedMatchIntro = true;
+                PlayMatchIntroVoice();
+            }
+
             var kb = Keyboard.current;
             if (!lobbyOpen && kb != null && kb.gKey.wasPressedThisFrame && _state == MatchState.Prep)
             {
@@ -217,6 +236,7 @@ namespace Orcos4.Gameplay
             {
                 UpdateWaveSpawning(dt);
                 CleanupNullEnemies();
+                UpdateRandomEnemyBarks(dt);
 
                 if (_spawnQueue.Count == 0 && CountLivingActiveEnemies() == 0)
                 {
@@ -232,12 +252,22 @@ namespace Orcos4.Gameplay
             _prepTimer = prepDuration;
         }
 
+        private int GetActiveCoopPlayerMultiplier()
+        {
+            if (_coop != null && _coop.IsInRoom)
+            {
+                return Mathf.Clamp(_coop.ConnectedPlayerCount, 1, 4);
+            }
+            return 1;
+        }
+
         private void BeginWave(int waveNum)
         {
             _currentWave = waveNum;
             _state = MatchState.WaveActive;
             _spawnQueue.Clear();
-            BuildWaveSpawnQueue(waveNum);
+            int coopMult = GetActiveCoopPlayerMultiplier();
+            BuildWaveSpawnQueue(waveNum, coopMult);
             _enemiesLeftToSpawn = _spawnQueue.Count;
             _spawnTimer = 0.25f;
             _spawnIndex = 0;
@@ -250,81 +280,200 @@ namespace Orcos4.Gameplay
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
+                string multTag = coopMult > 1 ? $" (x{coopMult} CO-OP: {_enemiesLeftToSpawn} ENEMIGOS)" : "";
                 string msg = waveNum >= 2
-                    ? $"¡OLEADA {waveNum} / {totalWaves} — DORIMAR + PLATAFORMAS JET SKI TOURS!"
-                    : $"¡OLEADA {waveNum} / {totalWaves} DESDE BARCO DORIMAR!";
+                    ? $"¡OLEADA {waveNum} / {totalWaves} — DORIMAR + JET SKI TOURS{multTag}!"
+                    : $"¡OLEADA {waveNum} / {totalWaves} DESDE BARCO DORIMAR{multTag}!";
                 _hud.ShowToast(msg, new Color(1.0f, 0.56f, 0.18f), 2.8f);
+            }
+
+            PlayAbrirFisuraVoice(waveNum);
+        }
+
+        private void EnsureAnnouncerAudio()
+        {
+            if (_abrirFisuraClip == null)
+            {
+                _abrirFisuraClip = Resources.Load<AudioClip>("Audio/SFX_AbrirFisura");
+            }
+            if (_introUrgainClip == null)
+            {
+                _introUrgainClip = Resources.Load<AudioClip>("Audio/SFX_IntroUrgain");
+            }
+            if (_announcerSource == null)
+            {
+                _announcerSource = gameObject.AddComponent<AudioSource>();
+                _announcerSource.playOnAwake = false;
+                _announcerSource.loop = false;
+                _announcerSource.spatialBlend = 0f;
+                _announcerSource.volume = 0.95f;
+            }
+            if (_introSource == null)
+            {
+                _introSource = gameObject.AddComponent<AudioSource>();
+                _introSource.playOnAwake = false;
+                _introSource.loop = false;
+                _introSource.spatialBlend = 0f;
+                _introSource.volume = 0.95f;
+            }
+            if (_loadedEnemyBarkCount == 0)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    _enemyBarkClips[i] = Resources.Load<AudioClip>($"Audio/SFX_Enemy_{i + 1}");
+                    if (_enemyBarkClips[i] != null) _loadedEnemyBarkCount++;
+                }
+            }
+            if (_enemyBarkSource == null)
+            {
+                var barkObj = new GameObject("EnemyBark_3DSource");
+                barkObj.transform.SetParent(transform, false);
+                _enemyBarkSource = barkObj.AddComponent<AudioSource>();
+                _enemyBarkSource.playOnAwake = false;
+                _enemyBarkSource.loop = false;
+                _enemyBarkSource.spatialBlend = 0.65f;
+                _enemyBarkSource.minDistance = 8f;
+                _enemyBarkSource.maxDistance = 48f;
+                _enemyBarkSource.rolloffMode = AudioRolloffMode.Linear;
+                _enemyBarkSource.volume = 0.90f;
             }
         }
 
-        private void BuildWaveSpawnQueue(int waveNum)
+        private void UpdateRandomEnemyBarks(float dt)
         {
+            if (_loadedEnemyBarkCount == 0 || _enemyBarkSource == null) return;
+            if (_introSource != null && _introSource.isPlaying) return;
+            if (_announcerSource != null && _announcerSource.isPlaying) return;
+            if (_enemyBarkSource.isPlaying) return;
+
+            _enemyBarkTimer -= dt;
+            if (_enemyBarkTimer > 0f) return;
+
+            Camera cam = Camera.main;
+            Vector3 listenerPos = cam != null ? cam.transform.position : Vector3.zero;
+            EnemyAgent speaker = GetClosestActiveEnemy(listenerPos, out float dist);
+            if (speaker == null || dist > 44f)
+            {
+                _enemyBarkTimer = 1.5f;
+                return;
+            }
+
+            int chosen = -1;
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                int idx = UnityEngine.Random.Range(0, _enemyBarkClips.Length);
+                if (_enemyBarkClips[idx] != null && (idx != _lastEnemyBarkIndex || _loadedEnemyBarkCount == 1))
+                {
+                    chosen = idx;
+                    break;
+                }
+            }
+            if (chosen < 0) return;
+
+            _lastEnemyBarkIndex = chosen;
+            _enemyBarkSource.transform.position = speaker.transform.position + Vector3.up * 1.5f;
+            _enemyBarkSource.clip = _enemyBarkClips[chosen];
+            _enemyBarkSource.pitch = UnityEngine.Random.Range(0.95f, 1.06f);
+            _enemyBarkSource.Play();
+            _enemyBarkTimer = UnityEngine.Random.Range(4.8f, 8.2f);
+        }
+
+        private void PlayMatchIntroVoice()
+        {
+            EnsureAnnouncerAudio();
+            if (_introSource != null && _introUrgainClip != null)
+            {
+                _introSource.Stop();
+                _introSource.clip = _introUrgainClip;
+                _introSource.Play();
+                if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                if (_hud != null)
+                {
+                    _hud.ShowToast("URGAIN: ¡Zánganos! ¡Defended las birritas del Port de Salou!", new Color(1.00f, 0.84f, 0.36f), 4.5f);
+                }
+            }
+        }
+
+        private void PlayAbrirFisuraVoice(int waveNum)
+        {
+            EnsureAnnouncerAudio();
+            if (_announcerSource == null || _abrirFisuraClip == null) return;
+            // Don't talk over Urgain's intro during Wave 1; always play cleanly on Wave 2+ or once intro finishes!
+            if (waveNum == 1 && _introSource != null && _introSource.isPlaying) return;
+            _announcerSource.Stop();
+            _announcerSource.PlayOneShot(_abrirFisuraClip, 0.95f);
+        }
+
+        private void BuildWaveSpawnQueue(int waveNum, int coopMultiplier = 1)
+        {
+            int mult = Mathf.Clamp(coopMultiplier, 1, 4);
             // Wave 1: Barco DORIMAR / Gasolinera only (portal 0).
             // Wave 2+: Dual-front assault from BOTH Barco DORIMAR (0) AND Jet Ski Tours Platforms (1)!
+            // Scales enemy count 1x / 2x / 3x / 4x directly with active Co-Op players!
             switch (waveNum)
             {
                 case 1:
-                    // Action-packed Wave 1 (20 enemies from Gasolinera / Dorimar!)
-                    EnqueueBurst(impRunnerPrefab, 6, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 5, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3, 0);
-                    EnqueueBurst(impRunnerPrefab, 3, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 3, 0);
+                    // Action-packed Wave 1 (20 * mult enemies from Gasolinera / Dorimar!)
+                    EnqueueBurst(impRunnerPrefab, 6 * mult, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 5 * mult, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
+                    EnqueueBurst(impRunnerPrefab, 3 * mult, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 3 * mult, 0);
                     break;
                 case 2:
-                    // Wave 2 (26 enemies: Dorimar + NEW Jet Ski Tours Platforms flank!)
-                    EnqueueBurst(impRunnerPrefab, 4, 0);
-                    EnqueueBurst(impRunnerPrefab, 3, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 4, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 3, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3, 0);
-                    EnqueueBurst(orcWarriorPrefab, 2, 1);
-                    EnqueueBurst(impRunnerPrefab, 3, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 4, 1);
+                    // Wave 2 (26 * mult enemies: Dorimar + NEW Jet Ski Tours Platforms flank!)
+                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
+                    EnqueueBurst(impRunnerPrefab, 3 * mult, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 3 * mult, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
+                    EnqueueBurst(orcWarriorPrefab, 2 * mult, 1);
+                    EnqueueBurst(impRunnerPrefab, 3 * mult, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 1);
                     break;
                 case 3:
-                    // Wave 3 (30 enemies + first Orc Brutes on both fronts)
-                    EnqueueBurst(impRunnerPrefab, 4, 0);
-                    EnqueueBurst(impRunnerPrefab, 3, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3, 0);
-                    EnqueueBurst(orcWarriorPrefab, 2, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 4, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 3, 1);
-                    EnqueueBurst(orcBrutePrefab, 1, 0);
-                    EnqueueBurst(orcBrutePrefab, 1, 1);
-                    EnqueueBurst(orcWarriorPrefab, 4, 0);
-                    EnqueueBurst(impRunnerPrefab, 5, 1);
+                    // Wave 3 (30 * mult enemies + first Orc Brutes on both fronts)
+                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
+                    EnqueueBurst(impRunnerPrefab, 3 * mult, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
+                    EnqueueBurst(orcWarriorPrefab, 2 * mult, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 3 * mult, 1);
+                    EnqueueBurst(orcBrutePrefab, 1 * mult, 0);
+                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
+                    EnqueueBurst(orcWarriorPrefab, 4 * mult, 0);
+                    EnqueueBurst(impRunnerPrefab, 5 * mult, 1);
                     break;
                 case 4:
-                    // Wave 4 (36 enemies)
-                    EnqueueBurst(impRunnerPrefab, 4, 0);
-                    EnqueueBurst(impRunnerPrefab, 4, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3, 1);
-                    EnqueueBurst(orcBrutePrefab, 1, 0);
-                    EnqueueBurst(orcBrutePrefab, 1, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 4, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 4, 1);
-                    EnqueueBurst(orcWarriorPrefab, 5, 0);
-                    EnqueueBurst(orcBrutePrefab, 2, 1);
-                    EnqueueBurst(impRunnerPrefab, 5, 0);
+                    // Wave 4 (36 * mult enemies)
+                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
+                    EnqueueBurst(impRunnerPrefab, 4 * mult, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 1);
+                    EnqueueBurst(orcBrutePrefab, 1 * mult, 0);
+                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 1);
+                    EnqueueBurst(orcWarriorPrefab, 5 * mult, 0);
+                    EnqueueBurst(orcBrutePrefab, 2 * mult, 1);
+                    EnqueueBurst(impRunnerPrefab, 5 * mult, 0);
                     break;
                 default:
-                    // Wave 5: Massive Port de Salou Final Horde (44 enemies from both portals!)
-                    EnqueueBurst(impRunnerPrefab, 5, 0);
-                    EnqueueBurst(impRunnerPrefab, 4, 1);
-                    EnqueueBurst(orcWarriorPrefab, 4, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3, 1);
-                    EnqueueBurst(orcBrutePrefab, 2, 0);
-                    EnqueueBurst(orcBrutePrefab, 1, 1);
-                    EnqueueBurst(puglinGoblinPrefab, 5, 0);
-                    EnqueueBurst(puglinGoblinPrefab, 4, 1);
-                    EnqueueBurst(orcWarriorPrefab, 3, 0);
-                    EnqueueBurst(orcWarriorPrefab, 3, 1);
-                    EnqueueBurst(impRunnerPrefab, 4, 0);
-                    EnqueueBurst(impRunnerPrefab, 3, 1);
-                    EnqueueBurst(orcBrutePrefab, 2, 0);
-                    EnqueueBurst(orcBrutePrefab, 1, 1);
+                    // Wave 5: Massive Port de Salou Final Horde (44 * mult enemies from both portals!)
+                    EnqueueBurst(impRunnerPrefab, 5 * mult, 0);
+                    EnqueueBurst(impRunnerPrefab, 4 * mult, 1);
+                    EnqueueBurst(orcWarriorPrefab, 4 * mult, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 1);
+                    EnqueueBurst(orcBrutePrefab, 2 * mult, 0);
+                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
+                    EnqueueBurst(puglinGoblinPrefab, 5 * mult, 0);
+                    EnqueueBurst(puglinGoblinPrefab, 4 * mult, 1);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 0);
+                    EnqueueBurst(orcWarriorPrefab, 3 * mult, 1);
+                    EnqueueBurst(impRunnerPrefab, 4 * mult, 0);
+                    EnqueueBurst(impRunnerPrefab, 3 * mult, 1);
+                    EnqueueBurst(orcBrutePrefab, 2 * mult, 0);
+                    EnqueueBurst(orcBrutePrefab, 1 * mult, 1);
                     break;
             }
         }
@@ -346,7 +495,9 @@ namespace Orcos4.Gameplay
             _spawnTimer -= dt;
             if (_spawnTimer > 0f) return;
 
-            float interval = Mathf.Max(0.42f, 0.88f - (_currentWave - 1) * 0.11f);
+            int coopMult = GetActiveCoopPlayerMultiplier();
+            float baseInterval = Mathf.Max(0.42f, 0.88f - (_currentWave - 1) * 0.11f);
+            float interval = Mathf.Max(0.20f, baseInterval / Mathf.Sqrt(coopMult));
             _spawnTimer = interval;
 
             SpawnOrder order = _spawnQueue.Dequeue();

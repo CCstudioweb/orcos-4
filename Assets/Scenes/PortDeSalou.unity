@@ -97336,7 +97336,7 @@ Transform:
   m_GameObject: {fileID: 306446025}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0.2079117, z: -0, w: 0.9781476}
-  m_LocalPosition: {x: 19.9, y: 3.25, z: -52.05}
+  m_LocalPosition: {x: 22.1782, y: 3.25, z: -50.904438}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -162563,7 +162563,7 @@ Transform:
   m_GameObject: {fileID: 518324642}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0.2079117, z: -0, w: 0.9781476}
-  m_LocalPosition: {x: 22.5, y: 1.4, z: -51.15}
+  m_LocalPosition: {x: 24.7782, y: 1.4, z: -50.00444}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -558032,7 +558032,7 @@ Transform:
   m_GameObject: {fileID: 1776378708}
   serializedVersion: 2
   m_LocalRotation: {x: -0, y: -0.19080901, z: -0, w: 0.9816272}
-  m_LocalPosition: {x: 19.5, y: 1.4, z: -52.9}
+  m_LocalPosition: {x: 22.17201, y: 1.4, z: -51.869827}
   m_LocalScale: {x: 1, y: 1, z: 1}
   m_ConstrainProportionsScale: 0
   m_Children:
@@ -654655,9 +654655,13 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: ab6190cc7e943044abf5d7f473a8ac15, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Gameplay.SalouMusicPlayer
+  menuMusicClip: {fileID: 0}
+  menuResourcesPath: Audio/SalouMenuMusic
+  menuVolume: 0.55
   soundtrackClip: {fileID: 0}
   resourcesClipPath: Audio/SalouSoundtrack
   volume: 0.45
+  crossfadeSpeed: 3.2
   startMuted: 0
 --- !u!82 &2076352364
 AudioSource:

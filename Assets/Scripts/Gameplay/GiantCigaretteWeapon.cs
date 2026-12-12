@@ -96,6 +96,13 @@ namespace Orcos4.Gameplay
         private Vector3 _lastAimDirection = Vector3.forward;
         private bool _vfxInitialized;
 
+        // Custom voice lines (piti 1..4) played randomly when attacking with the Giant Cigarette!
+        private AudioSource _voiceSource;
+        private readonly AudioClip[] _pitiVoiceClips = new AudioClip[4];
+        private int _loadedVoiceCount;
+        private int _lastVoiceIndex = -1;
+        private float _voiceCooldown;
+
         public override bool SupportsSecondaryChannel => true;
         public override bool IsSecondaryChanneling => _isActivelyBlowing;
 
@@ -118,6 +125,7 @@ namespace Orcos4.Gameplay
         {
             base.Start();
             EnsureParticleRigs();
+            EnsureVoiceAudio();
         }
 
         private void OnDisable()
@@ -164,6 +172,10 @@ namespace Orcos4.Gameplay
             {
                 _attackLightFlash = Mathf.Max(0f, _attackLightFlash - dt * 4.5f);
             }
+            if (_voiceCooldown > 0f)
+            {
+                _voiceCooldown = Mathf.Max(0f, _voiceCooldown - dt);
+            }
 
             UpdateActiveStrike(dt);
             UpdateTipLightAndAim(dt);
@@ -180,6 +192,7 @@ namespace Orcos4.Gameplay
             StopSecondaryChannel();
             CancelPendingStrike();
             EnsureParticleRigs();
+            TryPlayRandomPitiVoice();
 
             Vector3 origin = owner.position + Vector3.up * 1.15f;
             Vector3 attackDir = aimPoint - origin;
@@ -422,6 +435,7 @@ namespace Orcos4.Gameplay
                 SetParticlePlaying(_ambientEmberPs, false);
                 OrientFlamethrowerPivot(blowDir);
                 SetFlamethrowerEmission(true);
+                TryPlayRandomPitiVoice();
             }
             else
             {
@@ -1125,6 +1139,58 @@ namespace Orcos4.Gameplay
             {
                 psr.renderMode = ParticleSystemRenderMode.Billboard;
             }
+        }
+
+        private void EnsureVoiceAudio()
+        {
+            if (_loadedVoiceCount == 0)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    _pitiVoiceClips[i] = Resources.Load<AudioClip>($"Audio/SFX_Piti_{i + 1}");
+                    if (_pitiVoiceClips[i] != null) _loadedVoiceCount++;
+                }
+            }
+            if (_voiceSource == null)
+            {
+                _voiceSource = gameObject.AddComponent<AudioSource>();
+                _voiceSource.playOnAwake = false;
+                _voiceSource.loop = false;
+                _voiceSource.spatialBlend = 0.12f;
+                _voiceSource.volume = 0.95f;
+            }
+        }
+
+        private void TryPlayRandomPitiVoice()
+        {
+            EnsureVoiceAudio();
+            if (_voiceSource == null || _loadedVoiceCount == 0) return;
+            if (_voiceSource.isPlaying || _voiceCooldown > 0f) return;
+
+            int chosen = -1;
+            for (int attempt = 0; attempt < 8; attempt++)
+            {
+                int idx = UnityEngine.Random.Range(0, _pitiVoiceClips.Length);
+                if (_pitiVoiceClips[idx] != null && (idx != _lastVoiceIndex || _loadedVoiceCount == 1))
+                {
+                    chosen = idx;
+                    break;
+                }
+            }
+            if (chosen < 0)
+            {
+                for (int i = 0; i < _pitiVoiceClips.Length; i++)
+                {
+                    if (_pitiVoiceClips[i] != null) { chosen = i; break; }
+                }
+            }
+            if (chosen < 0) return;
+
+            _lastVoiceIndex = chosen;
+            _voiceSource.clip = _pitiVoiceClips[chosen];
+            _voiceSource.pitch = UnityEngine.Random.Range(0.97f, 1.03f);
+            _voiceSource.Play();
+            _voiceCooldown = 0.35f;
         }
 
         private static Transform FindChildByName(Transform root, string targetName)
