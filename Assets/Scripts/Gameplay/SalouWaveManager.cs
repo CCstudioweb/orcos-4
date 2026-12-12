@@ -71,7 +71,7 @@ namespace Orcos4.Gameplay
         private AudioSource _enemyBarkSource;
         private AudioClip _abrirFisuraClip;
         private AudioClip _introUrgainClip;
-        private readonly AudioClip[] _enemyBarkClips = new AudioClip[4];
+        private readonly AudioClip[] _enemyBarkClips = new AudioClip[5];
         private int _loadedEnemyBarkCount;
         private int _lastEnemyBarkIndex = -1;
         private float _enemyBarkTimer = 3.8f;
@@ -318,7 +318,7 @@ namespace Orcos4.Gameplay
             }
             if (_loadedEnemyBarkCount == 0)
             {
-                for (int i = 0; i < 4; i++)
+                for (int i = 0; i < _enemyBarkClips.Length; i++)
                 {
                     _enemyBarkClips[i] = Resources.Load<AudioClip>($"Audio/SFX_Enemy_{i + 1}");
                     if (_enemyBarkClips[i] != null) _loadedEnemyBarkCount++;

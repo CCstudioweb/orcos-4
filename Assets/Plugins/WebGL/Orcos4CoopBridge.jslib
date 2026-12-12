@@ -89,5 +89,13 @@ mergeInto(LibraryManager.library, {
                 window.Orcos4Coop.leave();
             }
         } catch (e) {}
+    },
+
+    Orcos4_SetLobbyVisible: function (isOpen) {
+        try {
+            if (typeof window !== "undefined" && typeof window.Orcos4SetLobbyVisible === "function") {
+                window.Orcos4SetLobbyVisible(!!isOpen);
+            }
+        } catch (e) {}
     }
 });

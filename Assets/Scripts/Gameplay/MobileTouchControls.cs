@@ -1,3 +1,6 @@
+using System;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using Orcos4.Characters;
 using Orcos4.Multiplayer;
 using UnityEngine;
@@ -7,14 +10,20 @@ using UnityEngine.InputSystem.Controls;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// Responsive touch controls overlay for mobile browsers / tablets in Orcs Must Die! in Salou.
-    /// Automatically activates when touch input is detected (or on mobile platforms, or toggled with [M]).
-    /// Provides left-thumb virtual joystick (auto-sprint at >78% push), right-half drag camera look,
-    /// and crisp Mediterranean-glass action buttons (Attack, Fire/Special, Jump, Dash, Weapon, Traps, Wave, Lobby).
+    /// Unified Mobile Touch Controls bridge for Orcs Must Die! in Salou:
+    /// - On WebGL mobile browsers, receives true multi-touch input directly from the native HTML/CSS
+    ///   overlay (Joystick + Camera Look Drag + ATACAR / SALTAR / FUEGO / DASH / ARMA / TRAMPA / OLEADA / SALA)
+    ///   with zero DPR scaling bugs and notifies the HTML overlay whenever the Co-Op Lobby opens/closes.
+    /// - In Unity Editor / native builds, also supports InputSystem Touchscreen or toggling with [M].
     /// Strictly uses UnityEngine.InputSystem with zero mutable static fields.
     /// </summary>
     public class MobileTouchControls : MonoBehaviour
     {
+#if UNITY_WEBGL && !UNITY_EDITOR
+        [DllImport("__Internal")]
+        private static extern void Orcos4_SetLobbyVisible(int isOpen);
+#endif
+
         [Header("References (Auto-Resolved)")]
         public HeroSquadSwitcher squadSwitcher;
         public ThirdPersonOrbitCamera orbitCamera;
@@ -25,6 +34,19 @@ namespace Orcos4.Gameplay
         [Header("Visibility")]
         public bool forceShowOnDesktop = false;
 
+        // Web HTML overlay state (driven by SendMessage from index.html)
+        private bool _webOverlayActive;
+        private Vector2 _webMoveValue;
+        private bool _webAttackHeld;
+        private bool _webSpecialHeld;
+        private bool _webSpecialJustPressed;
+        private bool _webJumpHeld;
+        private bool _webJumpJustPressed;
+        private bool _webDashJustPressed;
+        private bool _lastNotifiedLobbyOpen = true;
+        private bool _hasNotifiedLobbyState;
+
+        // Native InputSystem touchscreen fallback state (Editor / non-WebGL)
         private bool _touchModeActive;
         private int _joyTouchId = -1;
         private Vector2 _joyOriginScreen;
@@ -52,7 +74,7 @@ namespace Orcos4.Gameplay
         private readonly Color _colEmerald = new Color(0.20f, 0.88f, 0.50f, 0.92f);
         private readonly Color _colWhite = new Color(0.97f, 0.99f, 1.00f, 1.00f);
 
-        public bool IsTouchModeActive => _touchModeActive || forceShowOnDesktop;
+        public bool IsTouchModeActive => _webOverlayActive || _touchModeActive || forceShowOnDesktop;
 
         private void Awake()
         {
@@ -76,18 +98,175 @@ namespace Orcos4.Gameplay
             if (coopManager == null) coopManager = FindAnyObjectByType<SalouCoopManager>();
         }
 
+        // =====================================================================
+        //  WEBGL HTML MULTI-TOUCH OVERLAY CALLBACKS (SendMessage from index.html)
+        // =====================================================================
+
+        public void OnWebTouchEnabled(string state)
+        {
+            _webOverlayActive = state == "1" || string.Equals(state, "true", StringComparison.OrdinalIgnoreCase);
+            if (!_webOverlayActive)
+            {
+                ResetWebInputs();
+            }
+        }
+
+        public void OnWebTouchMove(string csv)
+        {
+            _webOverlayActive = true;
+            if (string.IsNullOrEmpty(csv))
+            {
+                _webMoveValue = Vector2.zero;
+                return;
+            }
+            string[] parts = csv.Split(',');
+            if (parts.Length >= 2 &&
+                float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float x) &&
+                float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float y))
+            {
+                _webMoveValue = Vector2.ClampMagnitude(new Vector2(x, y), 1f);
+            }
+        }
+
+        public void OnWebTouchLook(string csv)
+        {
+            _webOverlayActive = true;
+            ResolveRefs();
+            if (orbitCamera == null || string.IsNullOrEmpty(csv)) return;
+            if (coopManager != null && coopManager.IsLobbyOpen) return;
+
+            string[] parts = csv.Split(',');
+            if (parts.Length >= 2 &&
+                float.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out float dx) &&
+                float.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out float dy))
+            {
+                orbitCamera.AddTouchLookDelta(new Vector2(dx, dy));
+            }
+        }
+
+        public void OnWebTouchAttack(string state)
+        {
+            _webOverlayActive = true;
+            bool down = state == "1";
+            if (down && !_webAttackHeld)
+            {
+                ResolveRefs();
+                if (trapPlacer != null && trapPlacer.IsInPlacementMode)
+                {
+                    trapPlacer.TryPlaceFromExternalInput();
+                    return;
+                }
+            }
+            _webAttackHeld = down;
+        }
+
+        public void OnWebTouchSpecial(string state)
+        {
+            _webOverlayActive = true;
+            bool down = state == "1";
+            if (down && !_webSpecialHeld)
+            {
+                _webSpecialJustPressed = true;
+            }
+            _webSpecialHeld = down;
+        }
+
+        public void OnWebTouchJump(string state)
+        {
+            _webOverlayActive = true;
+            bool down = state == "1";
+            if (down && !_webJumpHeld)
+            {
+                _webJumpJustPressed = true;
+            }
+            _webJumpHeld = down;
+        }
+
+        public void OnWebTouchDash(string unused)
+        {
+            _webOverlayActive = true;
+            _webDashJustPressed = true;
+        }
+
+        public void OnWebTouchAction(string cmd)
+        {
+            _webOverlayActive = true;
+            ResolveRefs();
+            if (string.IsNullOrEmpty(cmd)) return;
+
+            switch (cmd)
+            {
+                case "weapon":
+                    if (trapPlacer != null && trapPlacer.IsInPlacementMode) trapPlacer.ExitPlacementMode();
+                    var combat = squadSwitcher != null ? squadSwitcher.ActiveCombat : null;
+                    if (combat != null) combat.SwapWeapon(1);
+                    break;
+                case "trap":
+                    if (trapPlacer != null)
+                    {
+                        if (!trapPlacer.IsInPlacementMode) trapPlacer.SelectTrapSlot(0);
+                        else
+                        {
+                            int next = trapPlacer.SelectedSlot + 1;
+                            if (next >= 4) trapPlacer.ExitPlacementMode();
+                            else trapPlacer.SelectTrapSlot(next);
+                        }
+                    }
+                    break;
+                case "rotate":
+                    if (trapPlacer != null && trapPlacer.IsInPlacementMode)
+                    {
+                        trapPlacer.RotateFromExternalInput();
+                    }
+                    break;
+                case "wave":
+                    if (waveManager != null && waveManager.State == MatchState.Prep)
+                    {
+                        if (coopManager != null && coopManager.IsRemoteClient)
+                            coopManager.QueueStartWaveEvent();
+                        else
+                            waveManager.LaunchNextWaveNow();
+                    }
+                    break;
+                case "lobby":
+                    if (coopManager != null) coopManager.IsLobbyOpen = !coopManager.IsLobbyOpen;
+                    break;
+            }
+        }
+
+        private void ResetWebInputs()
+        {
+            _webMoveValue = Vector2.zero;
+            _webAttackHeld = false;
+            _webSpecialHeld = false;
+            _webSpecialJustPressed = false;
+            _webJumpHeld = false;
+            _webJumpJustPressed = false;
+            _webDashJustPressed = false;
+        }
+
         private void Update()
         {
             ResolveRefs();
 
+            bool lobbyOpen = coopManager != null && coopManager.IsLobbyOpen;
+            if (!_hasNotifiedLobbyState || lobbyOpen != _lastNotifiedLobbyOpen)
+            {
+                _hasNotifiedLobbyState = true;
+                _lastNotifiedLobbyOpen = lobbyOpen;
+#if UNITY_WEBGL && !UNITY_EDITOR
+                try { Orcos4_SetLobbyVisible(lobbyOpen ? 1 : 0); } catch (Exception) {}
+#endif
+            }
+
             var kb = Keyboard.current;
-            if (kb != null && kb.mKey.wasPressedThisFrame)
+            if (kb != null && kb.mKey.wasPressedThisFrame && !lobbyOpen)
             {
                 forceShowOnDesktop = !forceShowOnDesktop;
             }
 
             var ts = Touchscreen.current;
-            if (ts != null)
+            if (!_webOverlayActive && ts != null)
             {
                 var touches = ts.touches;
                 for (int i = 0; i < touches.Count; i++)
@@ -100,24 +279,47 @@ namespace Orcos4.Gameplay
                 }
             }
 
+            if (lobbyOpen)
+            {
+                _joyTouchId = -1;
+                _lookTouchId = -1;
+                _joyValue = Vector2.zero;
+                ResetWebInputs();
+                ClearVirtualOutputs();
+                return;
+            }
+
+            if (_webOverlayActive)
+            {
+                PushCombinedInputsToHero(
+                    _webMoveValue,
+                    _webAttackHeld,
+                    _webSpecialHeld,
+                    _webSpecialJustPressed,
+                    _webJumpHeld,
+                    _webJumpJustPressed,
+                    _webDashJustPressed);
+                _webSpecialJustPressed = false;
+                _webJumpJustPressed = false;
+                _webDashJustPressed = false;
+                return;
+            }
+
             if (!IsTouchModeActive)
             {
                 ClearVirtualOutputs();
                 return;
             }
 
-            bool lobbyOpen = coopManager != null && coopManager.IsLobbyOpen;
-            if (lobbyOpen)
-            {
-                _joyTouchId = -1;
-                _lookTouchId = -1;
-                _joyValue = Vector2.zero;
-                ClearVirtualOutputs();
-                return;
-            }
-
-            ProcessTouches(ts);
-            PushInputsToHero();
+            ProcessNativeTouches(ts);
+            PushCombinedInputsToHero(
+                _joyValue,
+                _btnAttackHeld,
+                _btnSpecialHeld,
+                _btnSpecialJustPressed,
+                _btnJumpHeld,
+                _btnJumpJustPressed,
+                _btnDashJustPressed);
         }
 
         private void ClearVirtualOutputs()
@@ -136,10 +338,37 @@ namespace Orcos4.Gameplay
             }
         }
 
+        private void PushCombinedInputsToHero(
+            Vector2 move,
+            bool attackHeld,
+            bool specialHeld,
+            bool specialJustPressed,
+            bool jumpHeld,
+            bool jumpJustPressed,
+            bool dashJustPressed)
+        {
+            if (squadSwitcher == null) return;
+            var loco = squadSwitcher.ActiveLocomotion;
+            if (loco != null)
+            {
+                bool autoSprint = move.magnitude > 0.78f;
+                loco.SetVirtualMoveInput(move, autoSprint);
+                if (jumpJustPressed) loco.QueueVirtualJump(jumpHeld);
+                else loco.SetVirtualJumpHeld(jumpHeld);
+                if (dashJustPressed) loco.QueueVirtualDash();
+            }
+
+            var combat = squadSwitcher.ActiveCombat;
+            if (combat != null)
+            {
+                combat.SetVirtualCombatInput(attackHeld, specialHeld, specialJustPressed);
+            }
+        }
+
         private Rect GetJoyCenterRect(out Vector2 center, out float radius)
         {
-            float scale = Mathf.Clamp(Mathf.Min(Screen.width, Screen.height) / 720f, 0.72f, 1.15f);
-            radius = 66f * scale;
+            float scale = Mathf.Clamp(Mathf.Min(Screen.width, Screen.height) / 720f, 0.75f, 1.25f);
+            radius = 70f * scale;
             center = new Vector2(28f + radius, Screen.height - 118f - radius * 0.45f);
             return new Rect(center.x - radius, center.y - radius, radius * 2f, radius * 2f);
         }
@@ -147,9 +376,9 @@ namespace Orcos4.Gameplay
         private void GetActionButtonRects(out Rect attackR, out Rect specialR, out Rect jumpR, out Rect dashR,
                                           out Rect swapR, out Rect trapR, out Rect waveR, out Rect lobbyR)
         {
-            float s = Mathf.Clamp(Mathf.Min(Screen.width, Screen.height) / 720f, 0.70f, 1.12f);
-            float rBig = 74f * s;
-            float rMed = 58f * s;
+            float s = Mathf.Clamp(Mathf.Min(Screen.width, Screen.height) / 720f, 0.72f, 1.25f);
+            float rBig = 82f * s;
+            float rMed = 64f * s;
             float pad = 18f * s;
             float rightX = Screen.width - pad;
             float botY = Screen.height - pad - 20f;
@@ -159,8 +388,8 @@ namespace Orcos4.Gameplay
             jumpR = new Rect(rightX - rMed - 6f * s, attackR.y - rMed - 14f * s, rMed, rMed);
             dashR = new Rect(specialR.x - rMed * 0.15f, jumpR.y + 8f * s, rMed * 0.88f, rMed * 0.88f);
 
-            float pillW = 68f * s;
-            float pillH = 30f * s;
+            float pillW = 72f * s;
+            float pillH = 32f * s;
             float topY = jumpR.y - pillH - 12f * s;
             swapR = new Rect(rightX - pillW, topY, pillW, pillH);
             trapR = new Rect(swapR.x - pillW - 6f, topY, pillW, pillH);
@@ -168,9 +397,8 @@ namespace Orcos4.Gameplay
             lobbyR = new Rect(waveR.x - pillW - 6f, topY - pillH - 6f, pillW, pillH);
         }
 
-        private void ProcessTouches(Touchscreen ts)
+        private void ProcessNativeTouches(Touchscreen ts)
         {
-            bool prevAttack = _btnAttackHeld;
             bool prevSpecial = _btnSpecialHeld;
             bool prevJump = _btnJumpHeld;
 
@@ -202,16 +430,10 @@ namespace Orcos4.Gameplay
 
                 int tid = tc.touchId.ReadValue();
                 Vector2 rawPos = tc.position.ReadValue();
-                // Convert InputSystem bottom-left screen coords to IMGUI top-left coords
                 Vector2 guiPos = new Vector2(rawPos.x, Screen.height - rawPos.y);
                 bool justPressed = tc.press.wasPressedThisFrame;
 
-                // 1. Check action buttons first
-                if (attackR.Contains(guiPos))
-                {
-                    _btnAttackHeld = true;
-                    continue;
-                }
+                if (attackR.Contains(guiPos)) { _btnAttackHeld = true; continue; }
                 if (specialR.Contains(guiPos))
                 {
                     _btnSpecialHeld = true;
@@ -229,39 +451,11 @@ namespace Orcos4.Gameplay
                     if (justPressed) _btnDashJustPressed = true;
                     continue;
                 }
-                if (justPressed && swapR.Contains(guiPos))
-                {
-                    var combat = squadSwitcher != null ? squadSwitcher.ActiveCombat : null;
-                    if (combat != null) combat.SwapWeapon(1);
-                    continue;
-                }
-                if (justPressed && trapR.Contains(guiPos))
-                {
-                    if (trapPlacer != null)
-                    {
-                        if (trapPlacer.IsInPlacementMode) trapPlacer.ExitPlacementMode();
-                        else trapPlacer.SelectTrapSlot(0);
-                    }
-                    continue;
-                }
-                if (justPressed && waveR.Contains(guiPos))
-                {
-                    if (waveManager != null && waveManager.State == MatchState.Prep)
-                    {
-                        if (coopManager != null && coopManager.IsRemoteClient)
-                            coopManager.QueueStartWaveEvent();
-                        else
-                            waveManager.LaunchNextWaveNow();
-                    }
-                    continue;
-                }
-                if (justPressed && lobbyR.Contains(guiPos))
-                {
-                    if (coopManager != null) coopManager.IsLobbyOpen = true;
-                    continue;
-                }
+                if (justPressed && swapR.Contains(guiPos)) { OnWebTouchAction("weapon"); continue; }
+                if (justPressed && trapR.Contains(guiPos)) { OnWebTouchAction("trap"); continue; }
+                if (justPressed && waveR.Contains(guiPos)) { OnWebTouchAction("wave"); continue; }
+                if (justPressed && lobbyR.Contains(guiPos)) { OnWebTouchAction("lobby"); continue; }
 
-                // 2. Left half -> Virtual Joystick
                 if (tid == _joyTouchId || (_joyTouchId == -1 && guiPos.x < Screen.width * 0.45f && guiPos.y > Screen.height * 0.30f))
                 {
                     if (_joyTouchId == -1)
@@ -272,12 +466,10 @@ namespace Orcos4.Gameplay
                     joyStillDown = true;
                     Vector2 deltaGui = guiPos - _joyOriginScreen;
                     Vector2 clamped = Vector2.ClampMagnitude(deltaGui / Mathf.Max(1f, joyRadius), 1f);
-                    // Convert GUI +Y down -> move +Y forward
                     _joyValue = new Vector2(clamped.x, -clamped.y);
                     continue;
                 }
 
-                // 3. Right half open area -> Camera Look drag
                 if (tid == _lookTouchId || (_lookTouchId == -1 && guiPos.x >= Screen.width * 0.42f))
                 {
                     if (_lookTouchId == -1)
@@ -295,37 +487,8 @@ namespace Orcos4.Gameplay
                 }
             }
 
-            if (!joyStillDown)
-            {
-                _joyTouchId = -1;
-                _joyValue = Vector2.zero;
-            }
-            if (!lookStillDown)
-            {
-                _lookTouchId = -1;
-            }
-            // Suppress unused warning on prevAttack
-            if (prevAttack && !_btnAttackHeld) { }
-        }
-
-        private void PushInputsToHero()
-        {
-            if (squadSwitcher == null) return;
-            var loco = squadSwitcher.ActiveLocomotion;
-            if (loco != null)
-            {
-                bool autoSprint = _joyValue.magnitude > 0.78f;
-                loco.SetVirtualMoveInput(_joyValue, autoSprint);
-                if (_btnJumpJustPressed) loco.QueueVirtualJump(_btnJumpHeld);
-                else loco.SetVirtualJumpHeld(_btnJumpHeld);
-                if (_btnDashJustPressed) loco.QueueVirtualDash();
-            }
-
-            var combat = squadSwitcher.ActiveCombat;
-            if (combat != null)
-            {
-                combat.SetVirtualCombatInput(_btnAttackHeld, _btnSpecialHeld, _btnSpecialJustPressed);
-            }
+            if (!joyStillDown) { _joyTouchId = -1; _joyValue = Vector2.zero; }
+            if (!lookStillDown) { _lookTouchId = -1; }
         }
 
         private void EnsureStyles()
@@ -335,7 +498,7 @@ namespace Orcos4.Gameplay
 
             _btnLabelStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 12,
+                fontSize = 13,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter
             };
@@ -343,7 +506,7 @@ namespace Orcos4.Gameplay
 
             _miniLabelStyle = new GUIStyle(GUI.skin.label)
             {
-                fontSize = 10,
+                fontSize = 11,
                 fontStyle = FontStyle.Bold,
                 alignment = TextAnchor.MiddleCenter
             };
@@ -352,13 +515,14 @@ namespace Orcos4.Gameplay
 
         private void OnGUI()
         {
+            // When HTML WebGL multi-touch overlay is driving mobile controls, don't duplicate IMGUI buttons!
+            if (_webOverlayActive) return;
             if (!IsTouchModeActive || _circleTex == null) return;
             if (coopManager != null && coopManager.IsLobbyOpen) return;
 
             GUI.depth = -20;
             EnsureStyles();
 
-            // Draw Virtual Joystick
             GetJoyCenterRect(out Vector2 defaultCenter, out float radius);
             Vector2 center = _joyTouchId != -1 ? _joyOriginScreen : defaultCenter;
             Rect baseRect = new Rect(center.x - radius, center.y - radius, radius * 2f, radius * 2f);
@@ -370,13 +534,12 @@ namespace Orcos4.Gameplay
             Rect knobRect = new Rect(knobCenter.x - knobR, knobCenter.y - knobR, knobR * 2f, knobR * 2f);
             DrawCircle(knobRect, _joyValue.magnitude > 0.78f ? _colGold : _colTurquoise);
 
-            // Draw Action Buttons
             GetActionButtonRects(out Rect attackR, out Rect specialR, out Rect jumpR, out Rect dashR,
                                  out Rect swapR, out Rect trapR, out Rect waveR, out Rect lobbyR);
 
             DrawRoundButton(attackR, "ATACAR", _btnAttackHeld ? _colGold : _colCoral, _colWhite);
             DrawRoundButton(specialR, "FUEGO", _btnSpecialHeld ? _colGold : _colTurquoise, _colWhite);
-            DrawRoundButton(jumpR, "SALTO", _btnJumpHeld ? _colWhite : _colGold, _colWhite);
+            DrawRoundButton(jumpR, "SALTAR", _btnJumpHeld ? _colWhite : _colGold, _colWhite);
             DrawRoundButton(dashR, "DASH", _colEmerald, _colWhite);
 
             DrawMiniPill(swapR, "ARMA", _colTurquoise);

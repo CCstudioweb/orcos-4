@@ -185,7 +185,9 @@ namespace Orcos4.Gameplay
 
 #if UNITY_WEBGL && !UNITY_EDITOR
             // In WebGL on desktop (non-touch), lock cursor on user canvas click when lobby is closed
-            bool hasTouch = Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed;
+            var touchCtrl = FindAnyObjectByType<MobileTouchControls>();
+            bool touchOverlay = touchCtrl != null && touchCtrl.IsTouchModeActive;
+            bool hasTouch = touchOverlay || (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed);
             if (!_cursorLocked && !hasTouch && mouse != null && mouse.leftButton.wasPressedThisFrame)
             {
                 SetCursorLocked(true);

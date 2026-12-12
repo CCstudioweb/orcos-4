@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
+using System.Text;
 using UnityEditor;
 using UnityEditor.Build.Reporting;
 using UnityEngine;
@@ -57,6 +59,7 @@ public static class SalouWebGLBuilder
 
         if (summary.result == BuildResult.Succeeded)
         {
+            PatchWebGLFrameworkForMobileJspi();
             double totalMb = summary.totalSize / (1024.0 * 1024.0);
             Debug.Log($"[SalouWebGLBuilder] WebGL build SUCCEEDED in {summary.totalTime.TotalSeconds:F1}s! Output: {OutputDir} ({totalMb:F1} MB)");
         }
@@ -230,5 +233,41 @@ public static class SalouWebGLBuilder
         }
 
         Debug.Log($"[SalouWebGLBuilder] Configured WebGL compressed texture overrides on {updated} textures (total scanned: {guids.Length}).");
+    }
+
+    /// <summary>
+    /// Fixes Unity 6.7 WebGL JSPI SuspendError on Android Chrome/Brave touch &amp; mouse events by wrapping
+    /// synchronous Emscripten JSEvents callbacks in WebAssembly.promising() when JSPI is active.
+    /// </summary>
+    private static void PatchWebGLFrameworkForMobileJspi()
+    {
+        string fwPath = Path.Combine(OutputDir, "Build", "Orcos4.framework.js.unityweb");
+        if (!File.Exists(fwPath)) return;
+
+        string js;
+        using (var fs = File.OpenRead(fwPath))
+        using (var gz = new GZipStream(fs, CompressionMode.Decompress))
+        using (var sr = new StreamReader(gz, Encoding.UTF8))
+        {
+            js = sr.ReadToEnd();
+        }
+
+        const string oldTouch = "if(getWasmTableEntry(callbackfunc)(eventTypeId,touchEvent,userData))e.preventDefault()";
+        const string newTouch = "try{var _tfn=getWasmTableEntry(callbackfunc);if(typeof WebAssembly!==\"undefined\"&&typeof WebAssembly.promising===\"function\"){WebAssembly.promising(_tfn)(eventTypeId,touchEvent,userData).catch(function(){})}else{if(_tfn(eventTypeId,touchEvent,userData))e.preventDefault()}}catch(_te){}";
+        const string oldMouse = "if(getWasmTableEntry(callbackfunc)(eventTypeId,mouseEvent,userData))e.preventDefault()";
+        const string newMouse = "try{var _mfn=getWasmTableEntry(callbackfunc);if(typeof WebAssembly!==\"undefined\"&&typeof WebAssembly.promising===\"function\"){WebAssembly.promising(_mfn)(eventTypeId,mouseEvent,userData).catch(function(){})}else{if(_mfn(eventTypeId,mouseEvent,userData))e.preventDefault()}}catch(_me){}";
+
+        bool changed = false;
+        if (js.Contains(oldTouch)) { js = js.Replace(oldTouch, newTouch); changed = true; }
+        if (js.Contains(oldMouse)) { js = js.Replace(oldMouse, newMouse); changed = true; }
+        if (!changed) return;
+
+        using (var fs = File.Create(fwPath))
+        using (var gz = new GZipStream(fs, System.IO.Compression.CompressionLevel.Optimal))
+        using (var sw = new StreamWriter(gz, new UTF8Encoding(false)))
+        {
+            sw.Write(js);
+        }
+        Debug.Log("[SalouWebGLBuilder] Patched Orcos4.framework.js.unityweb for Android JSPI touch/mouse safety.");
     }
 }

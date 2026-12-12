@@ -179,6 +179,19 @@ namespace Orcos4.Gameplay
             UpdateGhostShape();
         }
 
+        public void TryPlaceFromExternalInput()
+        {
+            if (!_inPlacementMode) return;
+            UpdateGhostPlacement();
+            TryPlaceSelectedTrap();
+        }
+
+        public void RotateFromExternalInput()
+        {
+            if (!_inPlacementMode) return;
+            _rotationYaw = (_rotationYaw + 90f) % 360f;
+        }
+
         private void Update()
         {
             if (_coop == null)
