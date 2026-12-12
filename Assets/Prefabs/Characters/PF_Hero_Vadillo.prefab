@@ -57,8 +57,7 @@ SkinnedMeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: e8ccaad2359e0d044b33c8484c5ea450, type: 2}
-  - {fileID: 2100000, guid: 9900d557a43e4e04197af623f7990f3e, type: 2}
+  - {fileID: 2100000, guid: 487bd26335c595e408a8d6841b6dd613, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -85,7 +84,7 @@ SkinnedMeshRenderer:
   m_Quality: 0
   m_UpdateWhenOffscreen: 0
   m_SkinnedMotionVectors: 1
-  m_Mesh: {fileID: 4300000, guid: 4ad6d77e57a418b4095b50e9a4f64ce5, type: 2}
+  m_Mesh: {fileID: 4300000, guid: cc454c854153ec94fbe099ebfdd384fc, type: 2}
   m_Bones:
   - {fileID: 6692766795181696608}
   - {fileID: 1512808436859496365}
@@ -212,7 +211,15 @@ PrefabInstance:
     - target: {fileID: -476341024593702221, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
       propertyPath: m_Mesh
       value: 
-      objectReference: {fileID: 4300000, guid: 1cdeee4f51e7b5641ae31f38a31a223d, type: 2}
+      objectReference: {fileID: 4300000, guid: a3e8d761c5716a44b8b8d08957f3d5e1, type: 2}
+    - target: {fileID: -476341024593702221, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 9f8db4e51ade2a448b1f2ab45fb34505, type: 2}
+    - target: {fileID: -476341024593702221, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
+      propertyPath: 'm_Materials.Array.data[6]'
+      value: 
+      objectReference: {fileID: 2100000, guid: fd24d6579f0179c43b56d960d7c448ad, type: 2}
     - target: {fileID: 919132149155446097, guid: 0220a8bb28051324b8426be503b5033f, type: 3}
       propertyPath: m_Name
       value: PF_Hero_Vadillo
@@ -337,6 +344,12 @@ MonoBehaviour:
   dashSpeed: 16.5
   dashDuration: 0.18
   dashCooldown: 1.15
+  maxAccelPitchDegrees: 5.5
+  maxTurnBankDegrees: 7
+  dashLeanDegrees: 9.5
+  leanResponseSpeed: 11.5
+  landingSquashMax: 0.1
+  jumpStretchAmount: 0.06
   waterRescueY: -0.35
   isLocallyControlled: 0
 --- !u!4 &430282906729755902 stripped

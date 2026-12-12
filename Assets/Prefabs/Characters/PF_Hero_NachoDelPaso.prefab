@@ -57,8 +57,7 @@ SkinnedMeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: e66b34c95ac78114e881106ea0655f20, type: 2}
-  - {fileID: 2100000, guid: f2da787b23e309440949a8c1d346dc59, type: 2}
+  - {fileID: 2100000, guid: 6e40b2c749cf7a34c9fac3f2c7343d7f, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -85,7 +84,7 @@ SkinnedMeshRenderer:
   m_Quality: 0
   m_UpdateWhenOffscreen: 0
   m_SkinnedMotionVectors: 1
-  m_Mesh: {fileID: 4300000, guid: 78e012f6913218e43bf9f82eee4a37d0, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 029da0f6b6d71cd4faf1d1d0453180fe, type: 2}
   m_Bones:
   - {fileID: 1550962638462007027}
   - {fileID: 7554630024763807769}
@@ -244,7 +243,15 @@ PrefabInstance:
     - target: {fileID: 8958749845979112507, guid: 33378e33176f31e41994819a0349c13b, type: 3}
       propertyPath: m_Mesh
       value: 
-      objectReference: {fileID: 4300000, guid: 9f629b51e3dda874c88cb63d922967e1, type: 2}
+      objectReference: {fileID: 4300000, guid: 71127971c69df514a8a5c5377057db09, type: 2}
+    - target: {fileID: 8958749845979112507, guid: 33378e33176f31e41994819a0349c13b, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 0a983984e31a0b5449b81d5a57e3a073, type: 2}
+    - target: {fileID: 8958749845979112507, guid: 33378e33176f31e41994819a0349c13b, type: 3}
+      propertyPath: 'm_Materials.Array.data[6]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 409895db005d84547a5edadfa25310c3, type: 2}
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects:
@@ -415,6 +422,12 @@ MonoBehaviour:
   dashSpeed: 16.5
   dashDuration: 0.18
   dashCooldown: 1.15
+  maxAccelPitchDegrees: 5.5
+  maxTurnBankDegrees: 7
+  dashLeanDegrees: 9.5
+  leanResponseSpeed: 11.5
+  landingSquashMax: 0.1
+  jumpStretchAmount: 0.06
   waterRescueY: -0.35
   isLocallyControlled: 0
 --- !u!4 &2637967105332738377 stripped

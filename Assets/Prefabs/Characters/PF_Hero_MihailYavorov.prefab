@@ -57,8 +57,7 @@ SkinnedMeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: b9d9b936a0a2d674ea12a9a2d1e3d7e0, type: 2}
-  - {fileID: 2100000, guid: f36fff9680bb0cf48b3a387baac2a82c, type: 2}
+  - {fileID: 2100000, guid: 346547a998f263f418711ee16bb93787, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -85,7 +84,7 @@ SkinnedMeshRenderer:
   m_Quality: 0
   m_UpdateWhenOffscreen: 0
   m_SkinnedMotionVectors: 1
-  m_Mesh: {fileID: 4300000, guid: e58c8b560c57ae24c9d3bee55762d87c, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 1686c7a7ce05a3a4fb5fb96fd199a2bd, type: 2}
   m_Bones:
   - {fileID: 6826500823714416234}
   - {fileID: 1063562415314355507}
@@ -212,7 +211,19 @@ PrefabInstance:
     - target: {fileID: -4143877780643604341, guid: f5790405353182e47a0af5d7a4610105, type: 3}
       propertyPath: m_Mesh
       value: 
-      objectReference: {fileID: 4300000, guid: 82fc461a78104f348937a188bd17209f, type: 2}
+      objectReference: {fileID: 4300000, guid: 144433d3ea1c3814d84ac9579e1a13f2, type: 2}
+    - target: {fileID: -4143877780643604341, guid: f5790405353182e47a0af5d7a4610105, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 6ef55c8e00061fc4b9286595a8500bc0, type: 2}
+    - target: {fileID: -4143877780643604341, guid: f5790405353182e47a0af5d7a4610105, type: 3}
+      propertyPath: 'm_Materials.Array.data[7]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 018894f5df98df2459c4ab8b413f22ec, type: 2}
+    - target: {fileID: -4143877780643604341, guid: f5790405353182e47a0af5d7a4610105, type: 3}
+      propertyPath: 'm_Materials.Array.data[8]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 43e3a9e688de7834aa583d4bf5d879ca, type: 2}
     - target: {fileID: 919132149155446097, guid: f5790405353182e47a0af5d7a4610105, type: 3}
       propertyPath: m_Name
       value: PF_Hero_MihailYavorov
@@ -452,6 +463,12 @@ MonoBehaviour:
   dashSpeed: 16.5
   dashDuration: 0.18
   dashCooldown: 1.15
+  maxAccelPitchDegrees: 5.5
+  maxTurnBankDegrees: 7
+  dashLeanDegrees: 9.5
+  leanResponseSpeed: 11.5
+  landingSquashMax: 0.1
+  jumpStretchAmount: 0.06
   waterRescueY: -0.35
   isLocallyControlled: 0
 --- !u!4 &3782851195212148057 stripped

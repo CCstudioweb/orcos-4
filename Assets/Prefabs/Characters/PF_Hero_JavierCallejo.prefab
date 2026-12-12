@@ -57,8 +57,7 @@ SkinnedMeshRenderer:
   m_RenderingLayerMask: 1
   m_RendererPriority: 0
   m_Materials:
-  - {fileID: 2100000, guid: 46d50a573966a7d4e90b8510aeab0b16, type: 2}
-  - {fileID: 2100000, guid: 09f3b9eaece0f0b43897bf914191e1d7, type: 2}
+  - {fileID: 2100000, guid: 32038aecd753ece44b223e1acb3b3cbb, type: 2}
   m_StaticBatchInfo:
     firstSubMesh: 0
     subMeshCount: 0
@@ -85,7 +84,7 @@ SkinnedMeshRenderer:
   m_Quality: 0
   m_UpdateWhenOffscreen: 0
   m_SkinnedMotionVectors: 1
-  m_Mesh: {fileID: 4300000, guid: 28f173153c134844ebbb49f0f87f3159, type: 2}
+  m_Mesh: {fileID: 4300000, guid: 820c851696f5be84893fc0b6ba3232e0, type: 2}
   m_Bones:
   - {fileID: 1632787865564055468}
   - {fileID: 4880415534435254125}
@@ -224,7 +223,15 @@ PrefabInstance:
     - target: {fileID: 2467833330474380342, guid: 629b70a129a1f224e919f6807c9a57f3, type: 3}
       propertyPath: m_Mesh
       value: 
-      objectReference: {fileID: 4300000, guid: a9945720e24f1ad43b3cecb7a97ae07b, type: 2}
+      objectReference: {fileID: 4300000, guid: 6c745d977bd2d104b8c476ba5219942e, type: 2}
+    - target: {fileID: 2467833330474380342, guid: 629b70a129a1f224e919f6807c9a57f3, type: 3}
+      propertyPath: 'm_Materials.Array.data[0]'
+      value: 
+      objectReference: {fileID: 2100000, guid: 08f0dc331e934a04585ff17bc3ca652a, type: 2}
+    - target: {fileID: 2467833330474380342, guid: 629b70a129a1f224e919f6807c9a57f3, type: 3}
+      propertyPath: 'm_Materials.Array.data[7]'
+      value: 
+      objectReference: {fileID: 2100000, guid: a3a899385866cb84c89a8bcd92c80692, type: 2}
     - target: {fileID: 5866666021909216657, guid: 629b70a129a1f224e919f6807c9a57f3, type: 3}
       propertyPath: m_Controller
       value: 
@@ -582,6 +589,12 @@ MonoBehaviour:
   dashSpeed: 16.5
   dashDuration: 0.18
   dashCooldown: 1.15
+  maxAccelPitchDegrees: 5.5
+  maxTurnBankDegrees: 7
+  dashLeanDegrees: 9.5
+  leanResponseSpeed: 11.5
+  landingSquashMax: 0.1
+  jumpStretchAmount: 0.06
   waterRescueY: -0.35
   isLocallyControlled: 0
 --- !u!4 &6843066636321518788 stripped
