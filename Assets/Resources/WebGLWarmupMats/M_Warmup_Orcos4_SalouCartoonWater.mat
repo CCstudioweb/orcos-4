@@ -26,6 +26,7 @@ Material:
     m_Ints: []
     m_Floats:
     - _FoamStrength: 0.84
+    - _MooringStrength: 0
     - _SparkleStrength: 1.05
     - _WaveHeight: 0.048
     - _WaveScale: 0.15
