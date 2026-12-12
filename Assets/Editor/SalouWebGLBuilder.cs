@@ -129,8 +129,21 @@ public static class SalouWebGLBuilder
             "Universal Render Pipeline/Unlit",
             "Universal Render Pipeline/Particles/Unlit",
             "Sprites/Default",
+            "Skybox/Procedural",
             "Orcos4/SalouCartoonWater",
-            "Skybox/Procedural"
+            "Orcos4/Harbour portraits",
+            "Orcos4/Harbour weave",
+            "Orcos4/Harbour finish",
+            "Hidden/Orcos4/Harbour mirror",
+            "Orcos4/Harbour Rift",
+            "Orcos4/SalouSigns",
+            "Orcos4/Boot Contact",
+            "Orcos4/PortCombat",
+            "Orcos4/Port Route",
+            "Orcos4/Rift Navigation",
+            "Orcos4/Trap Preview",
+            "Salou/TerrassaContact",
+            "Salou/TerrassaPool"
         };
 
         var root = new GameObject("WebGLShaderWarmup");
@@ -193,7 +206,8 @@ public static class SalouWebGLBuilder
             }
             else if (path.Contains("Tex_Skin_") || path.Contains("HotelPlanas_RealFacade") ||
                      path.Contains("JetSkiToursSign") || path.Contains("PortCapitania") ||
-                     path.Contains("GasolineraNautica") || path.Contains("GiantCigarette"))
+                     path.Contains("GasolineraNautica") || path.Contains("GiantCigarette") ||
+                     path.Contains("Tex_Terramar_Sign"))
             {
                 targetMaxSize = 1024;
                 quality = 75;

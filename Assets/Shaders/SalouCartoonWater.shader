@@ -2,6 +2,7 @@ Shader "Orcos4/SalouCartoonWater"
 {
     Properties
     {
+        [HideInInspector] _MooringStrength ("Local reflections",Float) = 0
         _ShallowColor ("Shallow Turquoise", Color) = (0.09, 0.72, 0.79, 1)
         _MidColor ("Mediterranean Azure", Color) = (0.04, 0.50, 0.72, 1)
         _DeepColor ("Deep Mediterranean", Color) = (0.02, 0.25, 0.49, 1)
@@ -29,6 +30,9 @@ Shader "Orcos4/SalouCartoonWater"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
             #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
 
+            TEXTURE2D(_MooringMirror);
+            SAMPLER(sampler_MooringMirror);
+
             struct Attributes
             {
                 float4 positionOS : POSITION;
@@ -47,6 +51,7 @@ Shader "Orcos4/SalouCartoonWater"
                 half4 _DeepColor;
                 half4 _FoamColor;
                 half4 _SkyTint;
+                float _MooringStrength;
                 float _WaveScale;
                 float _WaveHeight;
                 float _WaveSpeed;
@@ -149,8 +154,8 @@ Shader "Orcos4/SalouCartoonWater"
                 float caustics = smoothstep(0.46, 0.72, n1 * n2 * 1.85) * harborShallow;
                 baseCol += half3(0.06, 0.16, 0.14) * caustics;
 
-                // Subtle stylized wave bands (crisp Orcs Must Die! 3 readability)
-                baseCol *= half3(.52, .66, .72);
+                // Short wind waves above deep, sheltered water.
+                baseCol *= half3(.42, .61, .65);
                 float band1 = smoothstep(0.55, 0.62, combined);
                 float band2 = smoothstep(0.68, 0.74, combined);
                 baseCol = lerp(baseCol, baseCol + half3(0.05, 0.12, 0.14), band1 * 0.16);
@@ -164,7 +169,9 @@ Shader "Orcos4/SalouCartoonWater"
                 // Soft Fresnel sky reflection + dual-tier sunlit sparkle glints (pairs cleanly with ACES + subtle Bloom)
                 float3 viewDir = normalize(_WorldSpaceCameraPos.xyz - IN.worldPos);
                 float ripple = valueNoise(xz * float2(1.7, 7.5) + float2(t, -t*1.7)) - .5;
-                float3 waveNormal = normalize(float3((n1 - .5)*.23 + ripple*.14, 1, (n2 - .5)*.26 + ripple*.38));
+                float crossWind = valueNoise(xz * float2(5.3,1.3) + float2(-t*1.03,t*.87)) - .5;
+                float3 waveNormal = normalize(float3((n1 - .5)*.15 + ripple*.055 + crossWind*.095,
+                    1, (n2 - .5)*.19 + ripple*.205 + crossWind*.053));
                 float fresnel = pow(1.0 - saturate(dot(waveNormal, viewDir)), 3.0);
 
                 float3 sunDir = normalize(_MainLightPosition.xyz);
@@ -173,9 +180,23 @@ Shader "Orcos4/SalouCartoonWater"
                 float specBroad = smoothstep(0.955, 0.985, ndh);
                 float specGlint = smoothstep(0.972, 0.994, ndh) * smoothstep(0.34, 0.62, micro);
 
-                half3 col = lerp(baseCol, _SkyTint.rgb, fresnel * 0.64);
+                float3 sky = lerp(half3(.101,.306,.548),_SkyTint.rgb,fresnel);
+                half3 col = lerp(baseCol, sky, fresnel * .66 + .061);
+                if (_MooringStrength > .5)
+                {
+                    float2 screen = GetNormalizedScreenSpaceUV(IN.positionHCS);
+                    float2 dist = float2(waveNormal.x*.063,waveNormal.z*.119);
+                    float2 wobble = float2(crossWind*.0019,ripple*.0058);
+                    float2 uv = screen + dist + wobble;
+                    half4 shape = SAMPLE_TEXTURE2D(_MooringMirror, sampler_MooringMirror, uv);
+                    half4 crest = SAMPLE_TEXTURE2D(_MooringMirror, sampler_MooringMirror, uv - dist*.76);
+                    shape = lerp(shape,crest,.368h);
+                    half3 boat = shape.rgb*half3(.62,.85,.96)+half3(.008,.045,.061);
+                    float edge = saturate(70*min(min(uv.x,1-uv.x),min(uv.y,1-uv.y)));
+                    col = lerp(col,boat,shape.a*edge*(.47+.36*fresnel));
+                }
                 col = lerp(col, _FoamColor.rgb, saturate((band2 * 0.20 + shoreFoam * 0.78) * _FoamStrength));
-                col += half3(1.0, 0.98, 0.90) * ((specBroad * 0.42 + specGlint * 0.85) * _SparkleStrength);
+                col += half3(1.0, 0.98, 0.90) * ((specBroad * 0.29 + specGlint * 0.78) * _SparkleStrength);
 
                 float shadow = MainLightRealtimeShadow(TransformWorldToShadowCoord(IN.worldPos));
                 col *= lerp(half3(.39,.55,.64), half3(1,1,1), lerp(shadow,1,GetMainLightShadowFade(IN.worldPos)));

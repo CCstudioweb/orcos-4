@@ -220,6 +220,9 @@ namespace Orcos4.Environment
                 else if (t.TryGetComponent<MooredVessel>(out _) && Fit(t,boats,Boat(key),Stripe(t)))
                     ++VesselCount;
             }
+            if (!TryGetComponent<HarbourReflection>(out var reflection))
+                reflection = gameObject.AddComponent<HarbourReflection>();
+            reflection.Install(models);
         }
 
         void OnDestroy()
