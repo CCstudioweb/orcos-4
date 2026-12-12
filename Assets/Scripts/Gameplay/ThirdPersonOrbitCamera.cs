@@ -44,7 +44,11 @@ namespace Orcos4.Gameplay
         private bool _pivotInitialized;
         private bool _cursorLocked;
         private float _shakeTrauma;
-        private float _recoilPitchOffset;
+        private float _recoilPitchOffset, _pitchVelocity, _fovVelocity;
+        private readonly CombatQuery _aimQuery = new CombatQuery();
+        private MobileTouchControls _touch;
+        public IDamageableEnemy AimTarget { get; private set; }
+        public float Kick => Mathf.Clamp01(_recoilFovOffset / 1.65f);
         private float _recoilFovOffset;
         private float _baseFov = 62f;
         private float _clearFraction = 1f;
@@ -58,6 +62,7 @@ namespace Orcos4.Gameplay
         private void Start()
         {
             _camera = GetComponent<Camera>();
+            _touch = FindAnyObjectByType<MobileTouchControls>();
             if (_camera != null) _baseFov = _camera.fieldOfView;
             _coop = FindAnyObjectByType<SalouCoopManager>();
             _currentDistance = distance;
@@ -102,6 +107,8 @@ namespace Orcos4.Gameplay
         public void SetTarget(Transform newTarget, bool snapYawToTarget = false)
         {
             target = newTarget;
+            AimTarget = null;
+            _pitchVelocity = _fovVelocity = _recoilFovOffset = _recoilPitchOffset = _shakeTrauma = 0f;
             _locomotion = target != null ? target.GetComponent<HeroLocomotionController>() : null;
             if (target == null) return;
 
@@ -120,8 +127,19 @@ namespace Orcos4.Gameplay
 
         public void AddRecoilKick(float kickDegrees = 1.6f, float fovPunch = 1.8f)
         {
-            _recoilPitchOffset = Mathf.Clamp(_recoilPitchOffset + kickDegrees, -10f, 10f);
-            _recoilFovOffset = Mathf.Clamp(_recoilFovOffset + fovPunch, -6f, 8f);
+            _pitchVelocity = Mathf.Clamp(_pitchVelocity + kickDegrees * 43f, -75f, 125f);
+            _fovVelocity = Mathf.Clamp(_fovVelocity + fovPunch * 58f, -92f, 186f);
+        }
+
+        // Analytic critically damped spring. Same return to centre at 30 and
+        // 144 Hz, without folding any part of the impulse into the input pitch.
+        private static void Settle(ref float x, ref float velocity, float stiffness, float dt)
+        {
+            float v = velocity + stiffness * x;
+            float decay = Mathf.Exp(-stiffness * dt);
+            x = (x + v * dt) * decay;
+            velocity = (velocity - stiffness * v * dt) * decay;
+            if (Mathf.Abs(velocity) + Mathf.Abs(x) < .001f) velocity = x = 0f;
         }
 
         public void AddTouchLookDelta(Vector2 delta)
@@ -143,37 +161,31 @@ namespace Orcos4.Gameplay
                 ? _camera.ViewportPointToRay(new Vector3(0.5f, 0.5f, 0f))
                 : new Ray(transform.position, transform.forward);
 
-            int count = Physics.RaycastNonAlloc(ray, _hits, maxRange, ~0, QueryTriggerInteraction.Ignore);
-            // A saturated non-alloc buffer may omit the nearest hit in a crowded wave.
-            var hits = _hits;
-            if (count == hits.Length)
+            Vector3 point = ray.GetPoint(maxRange);
+            AimTarget = null;
+            if (_aimQuery.Cast(ignoreRoot, ray.origin, ray.direction, maxRange, 0f, false, out var direct))
             {
-                hits = Physics.RaycastAll(ray, maxRange, ~0, QueryTriggerInteraction.Ignore);
-                count = hits.Length;
+                AimTarget = direct.collider.GetComponentInParent<IDamageableEnemy>();
+                point = direct.point;
+                maxRange = direct.distance;
             }
-            float bestDist = maxRange;
-            Vector3 bestPoint = ray.origin + ray.direction * maxRange;
 
-            for (int i = 0; i < count; i++)
+            // Thumb input gets a narrow tolerance around a visible target.
+            // A second ray to its centre prevents snapping through cover.
+            if (AimTarget == null && _touch && _touch.IsTouchModeActive &&
+                _aimQuery.Cast(ignoreRoot, ray.origin, ray.direction, maxRange, .19f, false, out var near))
             {
-                var h = hits[i];
-                if (h.collider == null) continue;
-                if (ignoreRoot != null && h.collider.transform.IsChildOf(ignoreRoot)) continue;
-                if (h.distance < 0.35f) continue;
-
-                if (h.distance < bestDist)
+                var candidate = near.collider.GetComponentInParent<IDamageableEnemy>();
+                if (candidate != null && !candidate.IsDead &&
+                    _aimQuery.Visible(ignoreRoot, ray.origin, candidate))
                 {
-                    bestDist = h.distance;
-                    bestPoint = h.point;
+                    AimTarget = candidate;
+                    point = Vector3.Lerp(near.point, near.collider.bounds.center, .42f);
                 }
             }
-
-            return bestPoint;
+            return point;
         }
 
-#if UNITY_WEBGL && !UNITY_EDITOR
-        private MobileTouchControls _touch;
-#endif
         private void Update()
         {
             if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
@@ -266,17 +278,8 @@ namespace Orcos4.Gameplay
                 _smoothedPivot = Vector3.Lerp(_smoothedPivot, desiredPivot, 1f - Mathf.Exp(-followSmooth * dt));
             }
 
-            // Smooth exponential decay of tactile weapon recoil kick & FOV punch
-            if (Mathf.Abs(_recoilPitchOffset) > 0.001f)
-            {
-                _recoilPitchOffset = Mathf.Lerp(_recoilPitchOffset, 0f, 1f - Mathf.Exp(-14f * dt));
-                if (Mathf.Abs(_recoilPitchOffset) < 0.005f) _recoilPitchOffset = 0f;
-            }
-            if (Mathf.Abs(_recoilFovOffset) > 0.001f)
-            {
-                _recoilFovOffset = Mathf.Lerp(_recoilFovOffset, 0f, 1f - Mathf.Exp(-12f * dt));
-                if (Mathf.Abs(_recoilFovOffset) < 0.005f) _recoilFovOffset = 0f;
-            }
+            Settle(ref _recoilPitchOffset, ref _pitchVelocity, 30f, dt);
+            Settle(ref _recoilFovOffset, ref _fovVelocity, 24f, dt);
             if (_camera != null)
             {
                 float targetFov = _baseFov + _recoilFovOffset;
@@ -309,6 +312,8 @@ namespace Orcos4.Gameplay
             // Retract immediately and ease back out when leaving cover.
             _clearFraction = Mathf.Min(clear, Mathf.Lerp(_clearFraction, clear, 1f - Mathf.Exp(-10f * dt)));
             transform.SetPositionAndRotation(desiredPivot + arm * _clearFraction, orbitRot);
+            if (!_coop || !_coop.GameplayInputBlocked) GetAimPoint(80f, target);
+            else AimTarget = null;
         }
 
         private float ClearArmFraction(Vector3 origin, Vector3 direction, float length)

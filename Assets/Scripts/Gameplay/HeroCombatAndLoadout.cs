@@ -61,6 +61,20 @@ namespace Orcos4.Gameplay
 
         // Virtual touch combat controls (fed by MobileTouchControls when active)
         private bool _virtualPrimaryHeld;
+        private bool _virtualPrimaryPressed;
+        private float _primaryBufferedUntil = -1f, _secondaryBufferedUntil = -1f;
+        private int _queuedSwap;
+        private readonly float[] _primaryReadyAt = new float[WeaponSlotCount];
+        private readonly float[] _secondaryReadyAt = new float[WeaponSlotCount];
+        private HeroCombatAudio _attackAudio;
+
+        private void ClearIntent()
+        {
+            _primaryBufferedUntil = _secondaryBufferedUntil = -1f;
+            _virtualPrimaryPressed = _virtualSecondaryPressed = false;
+            _secondaryChannelLatchTimer = 0f;
+            _queuedSwap = 0;
+        }
         private bool _virtualSecondaryHeld;
         private bool _virtualSecondaryPressed;
 
@@ -117,7 +131,7 @@ namespace Orcos4.Gameplay
                 if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                 if (_hud != null)
                 {
-                    _hud.ShowToast("¡3 N CRÍTICO! (+45%)", new Color(1.0f, 0.84f, 0.24f, 1f), 1.15f);
+                    _hud.ShowToast("¡TERCER GOLPE! +45 %", new Color(1.0f, 0.84f, 0.24f, 1f), 1.15f);
                 }
             }
 
@@ -218,6 +232,7 @@ namespace Orcos4.Gameplay
 
         public void SetVirtualCombatInput(bool primaryHeld, bool secondaryHeld, bool secondaryPressed)
         {
+            if (primaryHeld && !_virtualPrimaryHeld) _virtualPrimaryPressed = true;
             _virtualPrimaryHeld = primaryHeld;
             _virtualSecondaryHeld = secondaryHeld;
             if (secondaryPressed) _virtualSecondaryPressed = true;
@@ -226,6 +241,8 @@ namespace Orcos4.Gameplay
         private void Awake()
         {
             _sockets = GetComponent<WeaponSocketManager>();
+            _attackAudio = GetComponent<HeroCombatAudio>();
+            if (!_attackAudio) _attackAudio = gameObject.AddComponent<HeroCombatAudio>();
             _locomotion = GetComponent<HeroLocomotionController>();
             CaptureBaseStats();
             ApplyHeroPassiveStats();
@@ -253,6 +270,11 @@ namespace Orcos4.Gameplay
             {
                 EquipWeaponIndex(_activeWeaponIndex);
             }
+        }
+
+        public void ConfirmHit(bool lethal)
+        {
+            if (_attackAudio) _attackAudio.Contact(lethal);
         }
 
         public bool HasMana(float amount)
@@ -306,10 +328,12 @@ namespace Orcos4.Gameplay
 
         public void EquipWeaponIndex(int index)
         {
-            _secondaryChannelLatchTimer = 0f;
+            ClearIntent();
             if (_locomotion != null) _locomotion.SetChannelingAnim(false);
             if (_activeWeapon != null)
             {
+                _primaryReadyAt[_activeWeaponIndex] = Time.time + _activeWeapon.PrimaryCooldownRemaining;
+                _secondaryReadyAt[_activeWeaponIndex] = Time.time + _activeWeapon.SecondaryCooldownRemaining;
                 _activeWeapon.StopSecondaryChannel();
             }
 
@@ -354,6 +378,8 @@ namespace Orcos4.Gameplay
                 _activeWeapon = instance.GetComponent<WeaponBase>();
                 if (_activeWeapon != null)
                 {
+                    _activeWeapon.Feedback = _attackAudio;
+                    _activeWeapon.RestoreCooldowns(_primaryReadyAt[targetSlot], _secondaryReadyAt[targetSlot]);
                     _activeWeapon.CaptureBasePose();
                 }
             }
@@ -365,6 +391,11 @@ namespace Orcos4.Gameplay
 
         public void SwapWeapon(int step = 1)
         {
+            if (_activeWeapon && _activeWeapon.AwaitingContact)
+            {
+                _queuedSwap = step;
+                return;
+            }
             if (_swapTimer > 0f) return;
             _swapTimer = swapCooldown;
 
@@ -386,7 +417,7 @@ namespace Orcos4.Gameplay
             if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
             if (_coop != null && _coop.GameplayInputBlocked)
             {
-                _secondaryChannelLatchTimer = 0f;
+                ClearIntent();
                 _virtualPrimaryHeld = _virtualSecondaryHeld = _virtualSecondaryPressed = false;
                 if (_activeWeapon != null && _activeWeapon.IsSecondaryChanneling)
                 {
@@ -437,6 +468,7 @@ namespace Orcos4.Gameplay
                 else if (scrollY < -0.05f) swapDir = -1;
             }
 
+            if (swapDir == 0 && _queuedSwap != 0 && _swapTimer <= 0f) swapDir = _queuedSwap;
             if (swapDir != 0)
             {
                 if (_trapPlacer != null && _trapPlacer.IsInPlacementMode)
@@ -449,8 +481,7 @@ namespace Orcos4.Gameplay
             if (_trapPlacer == null) _trapPlacer = FindAnyObjectByType<TrapPlacerController>();
             if (_trapPlacer != null && _trapPlacer.IsInPlacementMode)
             {
-                _secondaryChannelLatchTimer = 0f;
-                _virtualSecondaryPressed = false;
+                ClearIntent();
                 if (_locomotion != null) _locomotion.SetChannelingAnim(false);
                 if (_activeWeapon != null && _activeWeapon.IsSecondaryChanneling)
                 {
@@ -464,15 +495,22 @@ namespace Orcos4.Gameplay
             bool primaryHeld = _virtualPrimaryHeld || (mouse != null && mouse.leftButton.isPressed);
             bool secondaryHeld = _virtualSecondaryHeld || (mouse != null && mouse.rightButton.isPressed);
             bool secondaryPressed = _virtualSecondaryPressed || (mouse != null && mouse.rightButton.wasPressedThisFrame);
-            _virtualSecondaryPressed = false;
+            if (_virtualPrimaryPressed || (mouse != null && mouse.leftButton.wasPressedThisFrame))
+                _primaryBufferedUntil = Time.time + .145f;
+            if (secondaryPressed) _secondaryBufferedUntil = Time.time + .215f;
+            _virtualPrimaryPressed = _virtualSecondaryPressed = false;
 
-            // RMB Secondary: supports BOTH Hold-to-Channel Mana Flamethrower (with 0.45s tap burst latch!) AND Classic One-Shot Specials!
+            // A special has priority over held fire. A short tap during wind-up
+            // should still land after the current strike has made contact.
             bool isChannelingNow = false;
             if (_activeWeapon.SupportsSecondaryChannel)
             {
-                if (secondaryPressed)
+                if (_activeWeapon.AwaitingContact && (secondaryHeld || Time.time <= _secondaryBufferedUntil)) return;
+                if (Time.time <= _secondaryBufferedUntil)
                 {
-                    _secondaryChannelLatchTimer = 0.45f;
+                    _secondaryBufferedUntil = -1f;
+                    _secondaryChannelLatchTimer = .34f;
+                    secondaryPressed = true;
                 }
                 bool wantChannel = secondaryHeld || _secondaryChannelLatchTimer > 0f;
                 if (wantChannel)
@@ -510,8 +548,9 @@ namespace Orcos4.Gameplay
                     if (_locomotion != null) _locomotion.SetChannelingAnim(false);
                 }
             }
-            else if (secondaryPressed && _activeWeapon.CanSecondary)
+            else if (Time.time <= _secondaryBufferedUntil && _activeWeapon.CanSecondary)
             {
+                _secondaryBufferedUntil = -1f;
                 float manaCost = _activeWeapon.secondaryManaCost;
                 if (manaCost > 0f && !HasMana(manaCost))
                 {
@@ -527,6 +566,7 @@ namespace Orcos4.Gameplay
                     if (_activeWeapon.TrySecondaryAttack(transform, aimPoint, _orbitCam))
                     {
                         TryConsumeMana(manaCost);
+                        _primaryBufferedUntil = -1f;
                         FaceAimAndTriggerAnim(aimPoint);
                         if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, true, aimPoint);
                     }
@@ -534,11 +574,12 @@ namespace Orcos4.Gameplay
             }
 
             // LMB Primary Attack (hold-friendly for fluid melee thrust/combo & rapid magic bolts)
-            if (!isChannelingNow && primaryHeld && _activeWeapon.CanPrimary)
+            if (!isChannelingNow && (primaryHeld || Time.time <= _primaryBufferedUntil) && _activeWeapon.CanPrimary)
             {
                 Vector3 aimPoint = ResolveAimPoint();
                 if (_activeWeapon.TryPrimaryAttack(transform, aimPoint, _orbitCam))
                 {
+                    _primaryBufferedUntil = -1f;
                     FaceAimAndTriggerAnim(aimPoint);
                     if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, false, aimPoint);
                 }

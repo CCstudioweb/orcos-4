@@ -171,6 +171,7 @@ namespace Orcos4.Gameplay
             if (!isKill && _hitMarkerKill && _hitMarkerTimer > 0.10f) return;
             _hitMarkerTimer = isKill ? 0.28f : 0.16f;
             _hitMarkerKill = isKill;
+            if (squadSwitcher && squadSwitcher.ActiveCombat) squadSwitcher.ActiveCombat.ConfirmHit(isKill);
         }
 
         public void SpawnDamagePopup(Vector3 worldPos, float damage, bool isKill, bool isBurn, EnemyAgent target = null)
@@ -441,6 +442,8 @@ namespace Orcos4.Gameplay
         private MatchState _lastState;
         private float _width, _height;
         private PracticeEnemyDummy[] _dummies;
+        private ThirdPersonOrbitCamera _aimCamera;
+        private readonly List<Rect> _visibleHealthBars = new List<Rect>(32);
         private readonly string[] _trapKeys = { "6", "7", "8", "9" };
         private readonly string[] _trapNames = { "Barricada", "Pinchos", "Muelle", "Alquitrán" };
         private readonly int[] _prices = { 100, 150, 325, 125 };
@@ -544,6 +547,7 @@ namespace Orcos4.Gameplay
             if (draw && !_endVisible)
             {
                 // Screen projections stay in physical pixels, including letterboxed views.
+                if (!_aimCamera && Camera.main) _aimCamera = Camera.main.GetComponent<ThirdPersonOrbitCamera>();
                 DrawEnemyHealthBars();
                 DrawClosestEnemyIndicator();
                 DrawCrosshair();
@@ -774,7 +778,7 @@ namespace Orcos4.Gameplay
             float barBoxW = Mathf.Min(432f, _width - 36f);
             float barBoxH = 44f;
             float boxX = (_width - barBoxW) * 0.5f;
-            float boxY = 88f;
+            float boxY = 94f;
             Rect bossBox = new Rect(boxX, boxY, barBoxW, barBoxH);
 
             DrawRoundedPanel(bossBox, _colNavyDeep, _colGold);
@@ -1171,53 +1175,61 @@ namespace Orcos4.Gameplay
             _phaseStyle.fontSize=17;
         }
 
+        private void DrawReticle()
+        {
+            var combat = squadSwitcher ? squadSwitcher.ActiveCombat : null;
+            var weapon = combat ? combat.ActiveWeapon : null;
+            if (!weapon) return;
+            Vector2 c = new Vector2(Screen.width * .5f, Screen.height * .5f);
+            float scale = Mathf.Clamp(Screen.height / 780f, .86f, 1.65f);
+            var original = GUI.matrix;
+            GUIUtility.ScaleAroundPivot(new Vector2(scale, scale), c);
+            var target = _aimCamera ? _aimCamera.AimTarget : null;
+            bool linedUp = target is MonoBehaviour behaviour && behaviour && !target.IsDead;
+            bool magic = weapon is MagicWeapon;
+            float response = _aimCamera ? _aimCamera.Kick : 0f;
+            float gap = (linedUp ? 4.5f : 7f) + response * 6f;
+            Color accent = weapon is GiantCigaretteWeapon ? _colEmber : magic ? _colTurquoise : _colGold;
+            Color outline = new Color(.015f,.046f,.075f,.86f);
+            Color line = linedUp ? new Color(.26f,1f,.88f) : new Color(1f,1f,1f,.95f);
+            void Mark(float offset, float length, float thickness, Color color, bool vertical)
+            {
+                void Stroke(Rect r)
+                {
+                    var edge = outline;
+                    edge.a *= color.a;
+                    DrawRect(new Rect(r.x-1,r.y-1,r.width+2,r.height+2), edge);
+                    DrawRect(r, color);
+                }
+                Stroke(new Rect(c.x + offset,c.y - thickness*.5f,length,thickness));
+                Stroke(new Rect(c.x - offset - length,c.y - thickness*.5f,length,thickness));
+                if (!vertical) return;
+                Stroke(new Rect(c.x - thickness*.5f,c.y + offset,thickness,length));
+                Stroke(new Rect(c.x - thickness*.5f,c.y - offset - length,thickness,length));
+            }
+            if (_hitMarkerTimer <= 0f)
+            {
+                Mark(gap, magic ? 6.8f : 5f, 1.8f, line, magic || linedUp);
+                if (linedUp) GUIUtility.RotateAroundPivot(45f, c);
+                DrawRect(new Rect(c.x-3.1f,c.y-3.1f,6.2f,6.2f),outline);
+                DrawRect(new Rect(c.x-2,c.y-2,4,4),linedUp ? line : accent);
+            }
+            else
+            {
+                float t = Mathf.Clamp01(_hitMarkerTimer / (_hitMarkerKill ? .28f : .16f));
+                Color hit = _hitMarkerKill ? _colCoral : new Color(1f,.91f,.58f);
+                hit.a = Mathf.Clamp01(t*3);
+                GUIUtility.RotateAroundPivot(45f, c);
+                Mark((_hitMarkerKill ? 6f : 4f) + 7f * (1f - t), _hitMarkerKill ? 12 : 8, _hitMarkerKill ? 3.2f : 2.4f, hit, true);
+                DrawRect(new Rect(c.x-1.6f,c.y-1.6f,3.2f,3.2f),Color.white);
+            }
+            GUI.matrix = original;
+        }
+
         private void DrawCrosshair()
         {
-            float cx = Screen.width * 0.5f;
-            float cy = Screen.height * 0.5f;
-
-            bool inTrapMode = trapPlacer != null && trapPlacer.IsInPlacementMode;
-            WeaponBase activeWeapon = squadSwitcher != null && squadSwitcher.ActiveCombat != null
-                ? squadSwitcher.ActiveCombat.ActiveWeapon
-                : null;
-
-            Color dotColor = inTrapMode
-                ? _colEmerald
-                : (activeWeapon is GiantCigaretteWeapon
-                    ? _colEmber
-                    : (activeWeapon is NavajillaWeapon
-                        ? new Color(0.92f, 0.96f, 1.0f, 1f)
-                        : (activeWeapon != null && activeWeapon.category == WeaponCategory.Magic
-                            ? _colTurquoise
-                            : _colGold)));
-
-            float kick = _hitMarkerTimer > 0f ? (_hitMarkerKill ? 5.5f : 3.2f) * (_hitMarkerTimer / (_hitMarkerKill ? 0.28f : 0.16f)) : 0f;
-            float dotSz = _hitMarkerTimer > 0f ? 6.5f : 5.0f;
-            DrawRect(new Rect(cx - dotSz * 0.5f, cy - dotSz * 0.5f, dotSz, dotSz), _hitMarkerTimer > 0f ? (_hitMarkerKill ? _colCoral : _colGold) : dotColor);
-
-            Color tickCol = new Color(1f, 1f, 1f, 0.80f);
-            DrawRect(new Rect(cx - 12f - kick, cy - 1f, 6f, 2f), tickCol);
-            DrawRect(new Rect(cx + 6f + kick, cy - 1f, 6f, 2f), tickCol);
-            DrawRect(new Rect(cx - 1f, cy - 12f - kick, 2f, 6f), tickCol);
-            DrawRect(new Rect(cx - 1f, cy + 6f + kick, 2f, 6f), tickCol);
-
-            // Crisp diagonal X-Hitmarker expanding around the crosshair on every hit (coral-red on KO!)
-            if (_hitMarkerTimer > 0f)
-            {
-                float norm = Mathf.Clamp01(_hitMarkerTimer / (_hitMarkerKill ? 0.28f : 0.16f));
-                Color hm = _hitMarkerKill ? _colCoral : new Color(1f, 0.94f, 0.70f, 1f);
-                hm.a = Mathf.Clamp01(norm * 1.4f);
-                float spread = (_hitMarkerKill ? 8f : 6f) + (1f - norm) * 6f;
-                int steps = _hitMarkerKill ? 6 : 5;
-                for (int s = 0; s < steps; s++)
-                {
-                    float d = spread + s * 1.7f;
-                    DrawRect(new Rect(cx - d - 1.2f, cy - d - 1.2f, 2.6f, 2.6f), hm);
-                    DrawRect(new Rect(cx + d - 1.2f, cy - d - 1.2f, 2.6f, 2.6f), hm);
-                    DrawRect(new Rect(cx - d - 1.2f, cy + d - 1.2f, 2.6f, 2.6f), hm);
-                    DrawRect(new Rect(cx + d - 1.2f, cy + d - 1.2f, 2.6f, 2.6f), hm);
-                }
-            }
+            if ((!trapPlacer || !trapPlacer.IsInPlacementMode) && (!coopManager || !coopManager.GameplayInputBlocked))
+                DrawReticle();
 
             // Floating Damage Numbers popping over hit enemies!
             Camera cam = Camera.main;
@@ -1244,33 +1256,45 @@ namespace Orcos4.Gameplay
             Camera cam = Camera.main;
             if (cam == null) return;
 
+            _visibleHealthBars.Clear();
             var enemies=waveManager ? waveManager.ActiveEnemies : null;
             int n=enemies?.Count ?? 0;
-            for (int i=0; i<n+(_dummies?.Length??0); i++)
+            var focus = _aimCamera ? _aimCamera.AimTarget : null;
+            for (int i=-1; i<n+(_dummies?.Length??0); i++)
             {
-                IDamageableEnemy enemy=i<n ? (IDamageableEnemy)enemies[i] : _dummies[i-n];
+                IDamageableEnemy enemy=i<0 ? focus : i<n ? (IDamageableEnemy)enemies[i] : _dummies[i-n];
+                if (i>=0 && ReferenceEquals(enemy,focus)) continue;
                 // The interface bypasses Unity's destroyed-object null check.
                 if (enemy is not MonoBehaviour behaviour || !behaviour || !behaviour.isActiveAndEnabled || enemy.IsDead) continue;
 
                 float yOff = enemy is EnemyAgent agent ? agent.HealthBarHeight : 2.10f;
                 Vector3 worldPos = enemy.EnemyTransform.position + Vector3.up * yOff;
                 Vector3 screenPos = cam.WorldToScreenPoint(worldPos);
-                if (screenPos.z <= 0.5f || screenPos.z > 44f) continue;
+                bool focused = i < 0;
+                if (screenPos.z <= .5f || screenPos.z > (focused ? 78f : 42f)) continue;
+                if (!focused && !enemy.IsBoss && screenPos.z > (enemy.HealthNormalized < .99f ? 31f : 16f)) continue;
 
                 float sx = screenPos.x;
                 float sy = Screen.height - screenPos.y;
                 if (sx < -50f || sx > Screen.width + 50f || sy < 0 || sy > Screen.height) continue;
                 float scale = Mathf.Lerp(1f, 0.46f, Mathf.InverseLerp(8f, 44f, screenPos.z));
-                float barW = (enemy.MaxHealth >= 300f ? 92f : 68f) * scale;
-                float barH = Mathf.Round(9f * scale);
+                float barW = (enemy.MaxHealth >= 300f ? 84f : 57f) * scale;
+                if (focused) barW = Mathf.Max(69f,barW*1.16f);
+                float barH = focused ? 8f : Mathf.Max(4f, Mathf.Round(7f * scale));
 
                 Rect bg = new Rect(sx - barW * 0.5f, sy - barH * 0.5f, barW, barH);
+                bool covered = false;
+                for (int j=0; j<_visibleHealthBars.Count; ++j)
+                    if (_visibleHealthBars[j].Overlaps(bg)) { covered = true; break; }
+                if (covered) continue;
+                _visibleHealthBars.Add(new Rect(bg.x-3f,bg.y-3f,bg.width+6f,bg.height+6f));
+                if (focused) DrawRect(new Rect(bg.x-1f,bg.y-1f,bg.width+2f,bg.height+2f), _colSunWhite);
                 DrawRect(bg, _colNavyDeep);
 
                 Color hpCol;
                 if (enemy.IsBurning) hpCol = _colEmber;
                 else if (enemy.IsSlowed) hpCol = _colTurquoise;
-                else hpCol = Color.Lerp(_colCoral, _colEmerald, enemy.HealthNormalized);
+                else hpCol = Color.Lerp(new Color(.96f,.15f,.08f), new Color(1f,.55f,.29f), enemy.HealthNormalized);
 
                 float fillW = Mathf.Max(0f, (bg.width - 2f) * enemy.HealthNormalized);
                 if (fillW > 1f)

@@ -19,8 +19,8 @@ namespace Orcos4.Gameplay
         bool IsHeavy { get; }
         bool IsBoss { get; }
         bool IsTarred { get; }
-        void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f);
-        void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f);
+        void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f, bool localAttack = false);
+        void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f, bool localAttack = false);
         void ApplyContinuousSlow(float slowMultiplier, float duration);
         void ApplyTar(float duration, float slowFactor);
         void ApplyBurn(float damagePerSecond, float duration);

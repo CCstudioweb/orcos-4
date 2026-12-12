@@ -1,0 +1,86 @@
+using UnityEngine;
+
+namespace Orcos4.Gameplay
+{
+    // Belongs to the local player. Changing loadout should neither restart
+    // the voice counter nor cut off the release of an attack.
+    [DisallowMultipleComponent]
+    internal sealed class HeroCombatAudio : MonoBehaviour
+    {
+        private AudioSource _voices, _swing, _feedback;
+        private SalouAudioSettings _settings;
+        private readonly AudioClip[] _lines = new AudioClip[8];
+        private AudioClip _slash, _cast, _frost, _ember, _contact, _finish;
+        private int _counter, _previous = -1;
+        private float _nextContact;
+        private float Sfx => _settings ? _settings.EffectiveSfxVolume : .92f;
+
+        private AudioSource Emitter(string label)
+        {
+            var node = new GameObject(label);
+            node.transform.SetParent(transform, false);
+            var source = node.AddComponent<AudioSource>();
+            source.playOnAwake = false;
+            source.spatialBlend = 0f;
+            return source;
+        }
+
+        private void Awake()
+        {
+            _settings = FindAnyObjectByType<SalouAudioSettings>();
+            _voices = Emitter("Combat • Voz");
+            _swing = Emitter("Combat • Gesto");
+            _feedback = Emitter("Combat • Contacto");
+            for (int i = 0; i < 4; ++i)
+            {
+                _lines[i] = Resources.Load<AudioClip>($"Audio/SFX_AttackStd_{i+1}");
+                _lines[i+4] = Resources.Load<AudioClip>($"Audio/SFX_Piti_{i+1}");
+            }
+            _slash = Resources.Load<AudioClip>("Audio/SFX_PortWhoosh");
+            _cast = Resources.Load<AudioClip>("Audio/SFX_PortArcane");
+            _frost = Resources.Load<AudioClip>("Audio/SFX_PortFrost");
+            _ember = Resources.Load<AudioClip>("Audio/SFX_PortEmber");
+            _contact = Resources.Load<AudioClip>("Audio/SFX_PortPoint");
+            _finish = Resources.Load<AudioClip>("Audio/SFX_PortFinish");
+        }
+
+        public void Attack(bool includePiti)
+        {
+            if (++_counter % 3 != 0 || _voices.isPlaying) return;
+            int choices = includePiti ? 8 : 4;
+            int offset = Random.Range(0, choices);
+            for (int i = 0; i <= choices; ++i)
+            {
+                int id = (offset + i) % choices;
+                if (!_lines[id] || (id == _previous && i < choices)) continue;
+                _previous = id;
+                _voices.clip = _lines[id];
+                _voices.volume = Sfx;
+                _voices.pitch = Random.Range(.97f, 1.03f);
+                _voices.Play();
+                break;
+            }
+        }
+
+        public void Release(WeaponBase weapon, bool special)
+        {
+            bool magic = weapon is MagicWeapon;
+            bool fire = weapon is GiantCigaretteWeapon;
+            var clip = magic ? (special ? _frost : _cast) : fire ? _ember : _slash;
+            if (!clip) return;
+            _swing.pitch = Random.Range(.96f, 1.04f) *
+                (weapon is NavajillaWeapon ? 1.34f : !magic && special ? .81f : 1f);
+            _swing.PlayOneShot(clip, Sfx * (special ? .46f : magic ? .38f : .28f));
+        }
+
+        public void Contact(bool lethal)
+        {
+            if (!lethal && Time.time < _nextContact) return;
+            var clip = lethal ? _finish : _contact;
+            if (!clip) return;
+            _feedback.pitch = Random.Range(.975f, 1.025f);
+            _feedback.PlayOneShot(clip, Sfx * (lethal ? .38f : .20f));
+            _nextContact = Time.time + (lethal ? .18f : .08f);
+        }
+    }
+}

@@ -297,7 +297,7 @@ namespace Orcos4.Gameplay
             GameplayVfx.SpawnImpactBurst(_spawnPosition + Vector3.up * 0.9f, new Color(0.35f, 0.95f, 0.35f), Color.white, 8, 4.5f);
         }
 
-        public void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f)
+        public void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f, bool localAttack = false)
         {
             if (_isDead) return;
             float finalDamage = IsTarred ? damage * TarFireSynergyMultiplier : damage;
@@ -305,16 +305,16 @@ namespace Orcos4.Gameplay
             {
                 GameplayVfx.SpawnFireImpactBurst(transform.position + Vector3.up * 1.1f, flameCount: 3, sparkCount: 5);
             }
-            TakeHit(finalDamage, knockbackImpulse, slowDuration, slowDuration > 0f ? slowFactor : 1f);
+            TakeHit(finalDamage, knockbackImpulse, slowDuration, slowDuration > 0f ? slowFactor : 1f, localAttack);
         }
 
-        public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f)
+        public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f, bool localAttack = false)
         {
             if (_isDead) return;
 
             _health = Mathf.Max(0f, _health - damage);
             _hitFlashTimer = 0.16f;
-            _punchScale = 0.28f;
+            _punchScale = .13f;
 
             if (slowDuration > 0f)
             {
@@ -323,10 +323,14 @@ namespace Orcos4.Gameplay
             }
 
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
-            if (_hud != null) _hud.NotifyHitMarker(_health <= 0f);
+            if (_hud && localAttack)
+            {
+                _hud.NotifyHitMarker(_health <= 0f);
+                _hud.SpawnDamagePopup(transform.position + Vector3.up * 2.12f, damage, _health <= 0f, false);
+            }
 
             // Switch to dynamic physics tumble on meaningful knockback or KO
-            if (knockbackImpulse.sqrMagnitude > 1.0f || _health <= 0f)
+            if (knockbackImpulse.y >= 4.7f || knockbackImpulse.sqrMagnitude >= 144f || _health <= 0f)
             {
                 EnterRagdoll(knockbackImpulse);
             }
@@ -461,7 +465,6 @@ namespace Orcos4.Gameplay
                             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                             if (_hud != null)
                             {
-                                _hud.NotifyHitMarker(true);
                                 _hud.RegisterEnemyKO(false);
                             }
                             EnterRagdoll(Vector3.up * 3.0f);

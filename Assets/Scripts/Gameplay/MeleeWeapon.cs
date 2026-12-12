@@ -13,6 +13,9 @@ namespace Orcos4.Gameplay
     /// </summary>
     public class MeleeWeapon : WeaponBase
     {
+        internal override bool AwaitingContact => (_strikeActive && !_strikeVfxSpawned) || (_whirlwindActive && !_whirlwindSpinStarted);
+        protected override float SpecialRecovery => whirlwindWindupDuration + whirlwindSpinDuration;
+
         [Header("Primary: Alternating 2-Hit Runic Combo")]
         public float slashRange = 3.7f;
         public float slashArcDegrees = 120f;
@@ -244,6 +247,7 @@ namespace Orcos4.Gameplay
             if (!_strikeVfxSpawned)
             {
                 _strikeVfxSpawned = true;
+                if (Feedback) Feedback.Release(this, false);
                 Color slashColor = _strikeIsCleaveThrust ? gold : cyan;
                 GameplayVfx.SpawnSlashArc(origin, attackDir, range, arc, slashColor, reverseSweep: _strikeIsCleaveThrust);
                 GameplayVfx.SpawnImpactBurst(GetSwordTipPosition(), slashColor, _strikeIsCleaveThrust ? cyan : gold, 5, 4.8f);
@@ -346,6 +350,7 @@ namespace Orcos4.Gameplay
             if (!_whirlwindSpinStarted)
             {
                 _whirlwindSpinStarted = true;
+                if (Feedback) Feedback.Release(this, true);
                 PlayProceduralSwing(new Vector3(0f, 0.14f, 0.30f), Vector3.zero, spinDur, spin360: true);
                 GameplayVfx.SpawnSlashArc(origin, _whirlwindOwner.forward, whirlwindRadius, 360f, gold, false);
                 GameplayVfx.SpawnAoERing(_whirlwindOwner.position, whirlwindRadius, cyan, gold, 0.42f);
@@ -377,13 +382,13 @@ namespace Orcos4.Gameplay
 
         private int ApplyWhirlwindSweep(Transform owner, Vector3 origin, Color gold, Color cyan)
         {
-            Collider[] cols = Physics.OverlapSphere(origin, whirlwindRadius, ~0, QueryTriggerInteraction.Ignore);
+            int count = Query.Gather(origin, whirlwindRadius, out var cols);
             int newlyHit = 0;
 
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy == null || enemy.IsDead || !_whirlwindHitEnemies.Add(enemy)) continue;
+                if (enemy == null || enemy.IsDead || _whirlwindHitEnemies.Contains(enemy) || !Query.Visible(owner, origin, enemy) || !_whirlwindHitEnemies.Add(enemy)) continue;
 
                 Vector3 outward = enemy.EnemyTransform.position - owner.position;
                 outward.y = 0f;
@@ -400,7 +405,7 @@ namespace Orcos4.Gameplay
                 }
 
                 Vector3 impulse = outward * whirlwindKnockback + Vector3.up * whirlwindUpwardLift;
-                enemy.TakeHit(whirlwindDamage * _whirlwindDamageMultiplier, impulse);
+                enemy.TakeHit(whirlwindDamage * _whirlwindDamageMultiplier, impulse, localAttack: true);
                 GameplayVfx.SpawnImpactBurst(enemy.EnemyTransform.position + Vector3.up * 1.0f, gold, cyan, 12, 8.5f);
                 newlyHit++;
             }
@@ -419,11 +424,11 @@ namespace Orcos4.Gameplay
             float upwardLift,
             HashSet<IDamageableEnemy> alreadyHit)
         {
-            Collider[] cols = Physics.OverlapSphere(origin, range, ~0, QueryTriggerInteraction.Ignore);
+            int count = Query.Gather(origin, range, out var cols);
             float minDot = Mathf.Cos(arcDegrees * 0.5f * Mathf.Deg2Rad);
             int newlyHit = 0;
 
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
                 if (enemy == null || enemy.IsDead || alreadyHit.Contains(enemy)) continue;
@@ -438,6 +443,7 @@ namespace Orcos4.Gameplay
                     if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
                 }
 
+                if (!Query.Visible(owner, origin, enemy)) continue;
                 alreadyHit.Add(enemy);
                 if (!_strikeMultiplierResolved)
                 {
@@ -450,7 +456,7 @@ namespace Orcos4.Gameplay
 
                 Vector3 pushDir = toEnemy.sqrMagnitude > 0.01f ? Vector3.Slerp(forward, toEnemy.normalized, 0.4f).normalized : forward;
                 Vector3 impulse = pushDir * knockback + Vector3.up * upwardLift;
-                enemy.TakeHit(damage * _strikeDamageMultiplier, impulse);
+                enemy.TakeHit(damage * _strikeDamageMultiplier, impulse, localAttack: true);
 
                 Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.0f;
                 GameplayVfx.SpawnImpactBurst(hitPoint, new Color(0.25f, 0.92f, 1.0f), new Color(1.0f, 0.85f, 0.25f), 10, 7.5f);

@@ -19,51 +19,23 @@ namespace Orcos4.Gameplay
 
         private Transform _ownerRoot;
         private Vector3 _direction;
+        private Vector3 _tail;
         private float _age;
-        private Material _coreMat;
-        private Material _trailMat;
+        private bool _pooled;
+        private readonly RaycastHit[] _castHits = new RaycastHit[16];
+        private readonly HashSet<IDamageableEnemy> _hitEnemies = new HashSet<IDamageableEnemy>();
 
-        public void Initialize(Transform ownerRoot, Vector3 direction)
+        public Vector3 Tail => _tail;
+        public float Brightness => Mathf.Clamp01(1f - (_age / Mathf.Max(0.1f, maxLifetime)) * 0.35f);
+
+        public void Initialize(Transform ownerRoot, Vector3 direction, bool pooled = false)
         {
             _ownerRoot = ownerRoot;
             _direction = direction.sqrMagnitude > 0.0001f ? direction.normalized : Vector3.forward;
+            _age = 0f;
+            _pooled = pooled;
+            _tail = transform.position - _direction * 0.35f;
             transform.rotation = Quaternion.LookRotation(_direction, Vector3.up);
-            BuildVisuals();
-        }
-
-        private void BuildVisuals()
-        {
-            Shader unlit = Shader.Find("Universal Render Pipeline/Unlit")
-                           ?? Shader.Find("Universal Render Pipeline/Lit")
-                           ?? Shader.Find("Sprites/Default");
-
-            var orb = GameObject.CreatePrimitive(PrimitiveType.Sphere);
-            orb.name = "BoltCore";
-            var col = orb.GetComponent<Collider>();
-            if (col != null) Destroy(col);
-            orb.transform.SetParent(transform, false);
-            orb.transform.localScale = new Vector3(0.24f, 0.24f, 0.42f);
-
-            _coreMat = new Material(unlit);
-            Color cyan = new Color(0.22f, 0.95f, 1.0f, 1f);
-            if (_coreMat.HasProperty("_BaseColor")) _coreMat.SetColor("_BaseColor", cyan);
-            if (_coreMat.HasProperty("_Color")) _coreMat.SetColor("_Color", cyan);
-            if (_coreMat.HasProperty("_EmissionColor"))
-            {
-                _coreMat.EnableKeyword("_EMISSION");
-                _coreMat.SetColor("_EmissionColor", cyan * 3.5f);
-            }
-            orb.GetComponent<Renderer>().sharedMaterial = _coreMat;
-
-            var trail = gameObject.AddComponent<TrailRenderer>();
-            trail.time = 0.16f;
-            trail.startWidth = 0.22f;
-            trail.endWidth = 0.01f;
-            trail.minVertexDistance = 0.05f;
-            _trailMat = new Material(unlit);
-            if (_trailMat.HasProperty("_BaseColor")) _trailMat.SetColor("_BaseColor", new Color(0.35f, 0.85f, 1.0f, 0.85f));
-            if (_trailMat.HasProperty("_Color")) _trailMat.SetColor("_Color", new Color(0.35f, 0.85f, 1.0f, 0.85f));
-            trail.sharedMaterial = _trailMat;
         }
 
         private void Update()
@@ -72,19 +44,27 @@ namespace Orcos4.Gameplay
             _age += dt;
             if (_age >= maxLifetime)
             {
-                Destroy(gameObject);
+                FinishBolt();
                 return;
             }
 
             float stepDist = speed * dt;
             Vector3 pos = transform.position;
+            _tail = Vector3.Lerp(_tail, pos - _direction * Mathf.Min(1.65f, stepDist * 2.2f + 0.55f), 1f - Mathf.Exp(-24f * dt));
 
-            RaycastHit[] hits = Physics.SphereCastAll(pos, hitRadius, _direction, stepDist, ~0, QueryTriggerInteraction.Ignore);
+            int hitCount = Physics.SphereCastNonAlloc(pos, hitRadius, _direction, _castHits, stepDist, ~0, QueryTriggerInteraction.Ignore);
+            var hits = _castHits;
+            if (hitCount == hits.Length)
+            {
+                hits = Physics.SphereCastAll(pos, hitRadius, _direction, stepDist, ~0, QueryTriggerInteraction.Ignore);
+                hitCount = hits.Length;
+            }
+
             float nearestDist = float.MaxValue;
             RaycastHit nearestHit = default;
             bool foundHit = false;
 
-            for (int i = 0; i < hits.Length; i++)
+            for (int i = 0; i < hitCount; i++)
             {
                 var h = hits[i];
                 if (h.collider == null) continue;
@@ -114,36 +94,42 @@ namespace Orcos4.Gameplay
             Color gold = new Color(1.0f, 0.85f, 0.28f);
             GameplayVfx.SpawnImpactBurst(point, cyan, gold, 11, 7.5f);
 
-            var hitEnemies = new HashSet<IDamageableEnemy>();
+            _hitEnemies.Clear();
 
             var directEnemy = directCollider != null ? directCollider.GetComponentInParent<IDamageableEnemy>() : null;
-            if (directEnemy != null && !directEnemy.IsDead && hitEnemies.Add(directEnemy))
+            if (directEnemy != null && !directEnemy.IsDead && _hitEnemies.Add(directEnemy))
             {
                 Vector3 push = new Vector3(_direction.x, 0f, _direction.z).normalized;
                 if (push.sqrMagnitude < 0.001f) push = Vector3.forward;
-                directEnemy.TakeHit(damage, push * knockback + Vector3.up * upwardLift);
+                directEnemy.TakeHit(damage, push * knockback + Vector3.up * upwardLift, 0f, 1f, localAttack: true);
             }
 
             Collider[] splashCols = Physics.OverlapSphere(point, splashRadius, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < splashCols.Length; i++)
             {
                 var enemy = splashCols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy == null || enemy.IsDead || !hitEnemies.Add(enemy)) continue;
+                if (enemy == null || enemy.IsDead || !_hitEnemies.Add(enemy)) continue;
 
                 Vector3 outDir = enemy.EnemyTransform.position - point;
                 outDir.y = 0f;
                 if (outDir.sqrMagnitude < 0.001f) outDir = _direction;
                 outDir.Normalize();
-                enemy.TakeHit(damage * 0.65f, outDir * (knockback * 0.8f) + Vector3.up * (upwardLift * 0.8f));
+                enemy.TakeHit(damage * 0.65f, outDir * (knockback * 0.8f) + Vector3.up * (upwardLift * 0.8f), 0f, 1f, localAttack: true);
             }
 
-            Destroy(gameObject);
+            FinishBolt();
         }
 
-        private void OnDestroy()
+        private void FinishBolt()
         {
-            if (_coreMat != null) Destroy(_coreMat);
-            if (_trailMat != null) Destroy(_trailMat);
+            if (_pooled)
+            {
+                gameObject.SetActive(false);
+            }
+            else
+            {
+                Destroy(gameObject);
+            }
         }
     }
 }

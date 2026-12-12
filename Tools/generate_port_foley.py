@@ -1,4 +1,4 @@
-"""Rebuild the original short, mono effects used by PlaytestHUD and SalouFooting.
+"""Rebuild the original short, mono effects used by the port, HUD and combat.
 Run from any folder with Python 3 and NumPy. No sample library is required.
 """
 from pathlib import Path
@@ -95,3 +95,38 @@ chime("Wave", [523.25, 784], .07, .54)
 chime("Victory", [392, 493.88, 587.33, 783.99, 987.77, 1174.66], .109, 1.69)
 chime("Defeat", [329.63, 293.66, 246.94, 164.81], .16, 1.54)
 
+# Gesture and contact use different frequency bands from the recorded lines.
+t = time(.265)
+y = noise(t, 290, 175) * env(t, 0, .034, .057) * .80
+y += noise(t, 1570, 770) * env(t, .008, .016, .039) * .32
+y += noise(t, 5050, 2180) * env(t, .037, .025, .025) * .10
+save("PortWhoosh", y)
+
+t = time(.31)
+y = tone(t, 65) * env(t, 0, .003, .064) * .4
+y += np.sin(2*np.pi*(79*t + 710/32*(1-np.exp(-32*t)))) * env(t, 0, .002, .046) * .8
+y += noise(t, 2400, 1850) * env(t, .001, .003, .035) * .35
+y += tone(t, 1430*(1+.45*t)) * env(t, .01, .005, .051) * .082
+save("PortArcane", y)
+
+t = time(.62)
+y = noise(t, 240, 182) * env(t, .003, .004, .102) * .49
+y += tone(t, 81) * env(t, 0, .004, .098) * .36
+y += noise(t, 4800, 2700) * env(t, .009, .013, .065) * .23
+for delay, freq in zip(rng.uniform(.012, .33, 38), rng.uniform(1380, 4700, 38)):
+    y += tone(t-delay, freq) * env(t, delay, .0014, .037) * (.054 - .1*delay)
+save("PortFrost", y)
+
+t = time(.37)
+y = noise(t, 169, 110) * env(t, 0, .008, .076) * .62
+y += noise(t, 860, 445) * env(t, .001, .017, .047) * .30
+for delay in rng.uniform(.002, .28, 17):
+    y += noise(t, 2650, 1700) * env(t, delay, .0005, .0028) * .12
+save("PortEmber", y)
+
+t = time(.107)
+y = noise(t, 2100, 1360) * env(t, 0, .0004, .006) * .56
+y += tone(t, 963) * env(t, .001, .001, .012) * .35
+y += tone(t, 1539) * env(t, .003, .0006, .013) * .27
+save("PortPoint", y)
+chime("PortFinish", [659.26, 987.77], .045, .195)

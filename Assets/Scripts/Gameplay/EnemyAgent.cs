@@ -412,7 +412,7 @@ namespace Orcos4.Gameplay
             _burnVfxRig = GameplayVfx.CreateBurningCharacterRig(transform, new Vector3(0f, torsoY, 0f), rigScale);
         }
 
-        public void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f)
+        public void TakeFireHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowFactor = 1f, bool localAttack = false)
         {
             if (_isDead) return;
             PlayImpactSfx(isFire: true);
@@ -422,7 +422,7 @@ namespace Orcos4.Gameplay
             {
                 GameplayVfx.SpawnFireImpactBurst(transform.position + Vector3.up * 1.15f, flameCount: 3, sparkCount: 5);
             }
-            TakeHit(finalDamage, knockbackImpulse, slowDuration, slowDuration > 0f ? slowFactor : 1f);
+            TakeHit(finalDamage, knockbackImpulse, slowDuration, slowDuration > 0f ? slowFactor : 1f, localAttack);
         }
 
         private void PlayImpactSfx(bool isFire)
@@ -460,7 +460,7 @@ namespace Orcos4.Gameplay
             _hitSfxCooldown = 0.06f;
         }
 
-        public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f)
+        public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f, bool localAttack = false)
         {
             if (_isDead) return;
             PlayImpactSfx(isFire: false);
@@ -477,7 +477,7 @@ namespace Orcos4.Gameplay
                 if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                 if (_hud != null)
                 {
-                    _hud.NotifyHitMarker(_health - damage <= 0f);
+                    if (localAttack) _hud.NotifyHitMarker(_health - damage <= 0f);
                     _hud.SpawnDamagePopup(transform.position + Vector3.up * HealthBarHeight, damage, _health - damage <= 0f, false, this);
                 }
                 GameplayVfx.SpawnImpactBurst(transform.position + Vector3.up * 1.15f, new Color(1.0f, 0.85f, 0.25f), new Color(1.0f, 0.36f, 0.12f), 6, 4.8f);
@@ -497,7 +497,7 @@ namespace Orcos4.Gameplay
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
-                _hud.NotifyHitMarker(_health <= 0f);
+                if (localAttack) _hud.NotifyHitMarker(_health <= 0f);
                 _hud.SpawnDamagePopup(transform.position + Vector3.up * HealthBarHeight, damage, _health <= 0f, false, this);
             }
 
@@ -518,22 +518,12 @@ namespace Orcos4.Gameplay
             }
 
             Vector3 scaledImpulse = knockbackImpulse * knockbackMultiplier;
-            bool shouldLaunch;
-            if (isBoss)
-            {
-                shouldLaunch = false;
-            }
-            else if (isHeavy)
-            {
-                // Heavy Brutes resist Whirlwind / Frost Nova / SpringFlip ragdoll launches
-                shouldLaunch = scaledImpulse.magnitude >= 5.5f && canStagger;
-            }
-            else
-            {
-                bool meetsThreshold = scaledImpulse.magnitude >= 3.2f || scaledImpulse.y >= 3.0f;
-                bool isSmallRepeatedPush = knockbackImpulse.magnitude < 5.0f;
-                shouldLaunch = meetsThreshold && (!isSmallRepeatedPush || canStagger);
-            }
+            // Regular contacts interrupt the stride. Reserve a full tumble
+            // for a finisher, launch trap or powerful area spell.
+            bool launcher = scaledImpulse.y >= 4.7f || scaledImpulse.sqrMagnitude >= 144f;
+            bool shouldLaunch = !isBoss && !_isRagdolled &&
+                (isHeavy ? scaledImpulse.magnitude >= 5.5f && canStagger
+                         : launcher && (canStagger || scaledImpulse.y >= 6f));
 
             if (_health <= 0f)
             {
@@ -546,10 +536,10 @@ namespace Orcos4.Gameplay
                 _staggerCooldownTimer = _staggerCooldown;
                 EnterRagdoll(scaledImpulse);
             }
-            else if (scaledImpulse.sqrMagnitude > 0.25f && canStagger)
+            else if (!_isRagdolled && scaledImpulse.sqrMagnitude > 0.25f && canStagger)
             {
                 // Mild stagger nudge even on heavy Orc Brutes (respects _staggerCooldown)
-                Vector3 flatNudge = new Vector3(scaledImpulse.x, 0f, scaledImpulse.z) * (isBoss ? 0.03f : 0.08f);
+                Vector3 flatNudge = new Vector3(scaledImpulse.x, 0f, scaledImpulse.z) * (isBoss ? 0.018f : 0.029f);
                 transform.position += flatNudge;
                 if (_animator != null && _hasHitTrigger) _animator.SetTrigger(_triggerHitHash);
             }
@@ -842,8 +832,6 @@ namespace Orcos4.Gameplay
                         _hud.SpawnDamagePopup(transform.position + Vector3.up * HealthBarHeight, dmg, _health <= 0f, true, this);
                     if (_health <= 0f)
                     {
-                        if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
-                        if (_hud != null) _hud.NotifyHitMarker(true);
                         Die(Vector3.up * 2.2f);
                         return;
                     }

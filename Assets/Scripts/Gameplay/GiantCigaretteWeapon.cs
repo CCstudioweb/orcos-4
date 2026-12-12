@@ -17,6 +17,8 @@ namespace Orcos4.Gameplay
     /// </summary>
     public class GiantCigaretteWeapon : WeaponBase
     {
+        internal override bool AwaitingContact => _strikeActive && !_strikeVfxSpawned;
+
         [Header("Primary Combo Hit 1: Fiery Horizontal Swing")]
         public float swingRange = 3.85f;
         public float swingArcDegrees = 128f;
@@ -82,6 +84,7 @@ namespace Orcos4.Gameplay
         private bool _strikeMultipliersResolved;
         private float _strikeFireMultiplier = 1f;
         private float _strikeCritMultiplier = 1f;
+        private readonly HashSet<IDamageableEnemy> _channelHits = new HashSet<IDamageableEnemy>();
         private readonly HashSet<IDamageableEnemy> _strikeHitEnemies = new HashSet<IDamageableEnemy>();
 
         // Real ParticleSystem rigs attached to the lit tip (zero primitive cubes/spheres!)
@@ -324,6 +327,7 @@ namespace Orcos4.Gameplay
             if (!_strikeVfxSpawned)
             {
                 _strikeVfxSpawned = true;
+                if (Feedback) Feedback.Release(this, false);
                 _attackLightFlash = 1.0f;
 
                 if (!_strikeIsThrust)
@@ -441,7 +445,11 @@ namespace Orcos4.Gameplay
                 SetParticlePlaying(_ambientEmberPs, false);
                 OrientFlamethrowerPivot(blowDir);
                 SetFlamethrowerEmission(true);
-                TryPlayHeroAttackVoice(owner, true);
+                if (Feedback)
+                {
+                    Feedback.Attack(true);
+                    Feedback.Release(this, true);
+                }
             }
             else
             {
@@ -455,7 +463,7 @@ namespace Orcos4.Gameplay
             _channelDamageTimer -= dt;
             if (_channelDamageTimer <= 0f)
             {
-                _channelDamageTimer = Mathf.Max(0.06f, flameTickInterval);
+                _channelDamageTimer = Mathf.Max(0f, _channelDamageTimer + Mathf.Max(0.06f, flameTickInterval));
                 int hits = ApplyFlamethrowerConeTick(owner, origin, blowDir);
                 if (orbitCam != null)
                 {
@@ -489,7 +497,7 @@ namespace Orcos4.Gameplay
 
         private int ApplyFireSwingSweep(Transform owner, Vector3 origin, Vector3 forward, Vector3 tipPos, float sweepProgress)
         {
-            Collider[] cols = Physics.OverlapSphere(origin, swingRange + 0.45f, ~0, QueryTriggerInteraction.Ignore);
+            int count = Query.Gather(origin, swingRange + 0.45f, out var cols);
             float halfArc = swingArcDegrees * 0.5f;
             float sweptEdgeAngle = Mathf.Lerp(halfArc, -halfArc, sweepProgress);
             float activeMinAngle = sweepProgress >= 0.98f ? -halfArc : Mathf.Max(-halfArc, sweptEdgeAngle - 18f);
@@ -497,7 +505,7 @@ namespace Orcos4.Gameplay
             Vector3 segStart = _hasLastTipWorldPos ? _lastTipWorldPos : tipPos;
             int newlyHit = 0;
 
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
                 if (enemy == null || enemy.IsDead || _strikeHitEnemies.Contains(enemy)) continue;
@@ -524,7 +532,7 @@ namespace Orcos4.Gameplay
                 }
 
                 if (!inSweptArc && !touchedByTip) continue;
-                if (!_strikeHitEnemies.Add(enemy)) continue;
+                if (!Query.Visible(owner, origin, enemy) || !_strikeHitEnemies.Add(enemy)) continue;
 
                 if (!_strikeMultipliersResolved)
                 {
@@ -542,7 +550,7 @@ namespace Orcos4.Gameplay
                     : forward;
                 Vector3 impulse = pushDir * swingKnockback + Vector3.up * swingUpwardLift;
 
-                enemy.TakeFireHit(swingDamage * _strikeFireMultiplier * _strikeCritMultiplier, impulse);
+                enemy.TakeFireHit(swingDamage * _strikeFireMultiplier * _strikeCritMultiplier, impulse, localAttack: true);
                 enemy.ApplyBurn(swingBurnDps * _strikeFireMultiplier, swingBurnDuration);
 
                 Vector3 hitPoint = Vector3.Lerp(enemyTorso, tipPos, 0.22f);
@@ -556,14 +564,14 @@ namespace Orcos4.Gameplay
         private int ApplyFireThrustSweep(Transform owner, Vector3 origin, Vector3 forward, Vector3 tipPos, float sweepProgress)
         {
             Vector3 probeCenter = origin + forward * (thrustRange * 0.50f);
-            Collider[] cols = Physics.OverlapSphere(probeCenter, thrustRange * 0.65f, ~0, QueryTriggerInteraction.Ignore);
+            int count = Query.Gather(probeCenter, thrustRange * 0.65f, out var cols);
             float minDot = Mathf.Cos(thrustHalfAngleDegrees * Mathf.Deg2Rad);
             float activeReach = Mathf.Lerp(thrustRange * 0.48f, thrustRange + 0.45f, Mathf.Clamp01(sweepProgress * 1.25f));
             float tipRadiusSq = tipContactRadius * tipContactRadius;
             Vector3 segStart = _hasLastTipWorldPos ? _lastTipWorldPos : tipPos;
             int newlyHit = 0;
 
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
                 if (enemy == null || enemy.IsDead || _strikeHitEnemies.Contains(enemy)) continue;
@@ -588,7 +596,7 @@ namespace Orcos4.Gameplay
                 }
 
                 if (!inThrustCone && !touchedByTip) continue;
-                if (!_strikeHitEnemies.Add(enemy)) continue;
+                if (!Query.Visible(owner, origin, enemy) || !_strikeHitEnemies.Add(enemy)) continue;
 
                 if (!_strikeMultipliersResolved)
                 {
@@ -606,7 +614,7 @@ namespace Orcos4.Gameplay
                     : forward;
                 Vector3 impulse = pushDir * thrustKnockback + Vector3.up * thrustUpwardLift;
 
-                enemy.TakeFireHit(thrustDamage * _strikeFireMultiplier * _strikeCritMultiplier, impulse);
+                enemy.TakeFireHit(thrustDamage * _strikeFireMultiplier * _strikeCritMultiplier, impulse, localAttack: true);
                 enemy.ApplyBurn(thrustBurnDps * _strikeFireMultiplier, thrustBurnDuration);
 
                 Vector3 hitPoint = Vector3.Lerp(enemyTorso, tipPos, 0.25f);
@@ -630,17 +638,18 @@ namespace Orcos4.Gameplay
         private int ApplyFlamethrowerConeTick(Transform owner, Vector3 origin, Vector3 forward)
         {
             Vector3 probeCenter = origin + forward * (flameConeRange * 0.52f);
-            Collider[] cols = Physics.OverlapSphere(probeCenter, flameConeRange * 0.58f, ~0, QueryTriggerInteraction.Ignore);
-            var hitEnemies = new HashSet<IDamageableEnemy>();
+            int count = Query.Gather(probeCenter, flameConeRange * 0.58f, out var cols);
+            var hitEnemies = _channelHits;
+            hitEnemies.Clear();
             float minDot = Mathf.Cos(flameConeHalfAngleDegrees * Mathf.Deg2Rad);
             bool multResolved = false;
             float fireMult = 1f;
             float critMult = 1f;
 
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy == null || enemy.IsDead || !hitEnemies.Add(enemy)) continue;
+                if (enemy == null || enemy.IsDead || hitEnemies.Contains(enemy)) continue;
 
                 Vector3 toEnemy = enemy.EnemyTransform.position - owner.position;
                 toEnemy.y = 0f;
@@ -653,6 +662,8 @@ namespace Orcos4.Gameplay
                     if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
                 }
 
+                if (!Query.Visible(owner, origin, enemy)) continue;
+                hitEnemies.Add(enemy);
                 if (!multResolved)
                 {
                     multResolved = true;
@@ -669,7 +680,7 @@ namespace Orcos4.Gameplay
                     : forward;
                 Vector3 impulse = pushDir * flamePushback + Vector3.up * 0.6f;
 
-                enemy.TakeFireHit(flameDamagePerTick * fireMult * critMult, impulse, flameSlowDuration, flameSlowMultiplier);
+                enemy.TakeFireHit(flameDamagePerTick * fireMult * critMult, impulse, flameSlowDuration, flameSlowMultiplier, localAttack: true);
                 enemy.ApplyBurn(flameBurnDps * fireMult, flameBurnDuration);
 
                 if (Random.value < 0.45f)

@@ -12,6 +12,9 @@ namespace Orcos4.Gameplay
     /// </summary>
     public class MagicWeapon : WeaponBase
     {
+        internal override bool AwaitingContact => _pendingBoltActive || _pendingBlastActive;
+        protected override float SpecialRecovery => Mathf.Max(.26f, blastAnimDuration * .82f);
+
         [Header("Primary: Arcane Energy Bolt")]
         public float boltSpeed = 38f;
         public float boltDamage = 24f;
@@ -168,6 +171,7 @@ namespace Orcos4.Gameplay
         {
             if (owner == null) return;
 
+            if (Feedback) Feedback.Release(this, false);
             Vector3 spawnPos = GetMuzzlePosition(owner);
             Vector3 liveAim = orbitCam != null ? orbitCam.GetAimPoint(80f, owner) : fallbackAimPoint;
 
@@ -180,13 +184,12 @@ namespace Orcos4.Gameplay
                 ? combat.GetMagicDamageMultiplier() * combat.ConsumeNachoThirdHitMultiplier()
                 : 1f;
 
-            var boltGo = new GameObject("ArcaneBolt_Projectile");
-            boltGo.transform.position = spawnPos;
-            var bolt = boltGo.AddComponent<MagicBoltProjectile>();
+            var bolt = GameplayVfx.RentArcaneBolt();
+            bolt.transform.position = spawnPos;
             bolt.speed = boltSpeed;
             bolt.damage = boltDamage * damageMult;
             bolt.knockback = boltKnockback;
-            bolt.Initialize(owner, shotDir);
+            bolt.Initialize(owner, shotDir, pooled: true);
 
             // Crisp crystal tip flash synchronized to projectile release
             GameplayVfx.SpawnImpactBurst(spawnPos, new Color(0.25f, 0.94f, 1.0f), new Color(1.0f, 0.85f, 0.30f), 6, 4.4f);
@@ -238,6 +241,7 @@ namespace Orcos4.Gameplay
         {
             if (owner == null) return;
 
+            if (Feedback) Feedback.Release(this, true);
             Vector3 muzzle = GetMuzzlePosition(owner);
             Vector3 liveAim = orbitCam != null ? orbitCam.GetAimPoint(80f, owner) : fallbackAimPoint;
 
@@ -268,14 +272,14 @@ namespace Orcos4.Gameplay
             GameplayVfx.SpawnSlashArc(muzzle, waveDir, 2.4f, 100f, frost, reverseSweep: false);
             GameplayVfx.SpawnAoERing(blastCenter, blastRadius, frost, arcaneGold, 0.48f);
 
-            Collider[] cols = Physics.OverlapSphere(blastCenter + Vector3.up * 0.8f, blastRadius, ~0, QueryTriggerInteraction.Ignore);
+            int count = Query.Gather(blastCenter + Vector3.up * 0.8f, blastRadius, out var cols);
             var hitEnemies = new HashSet<IDamageableEnemy>();
             bool multResolved = false;
             float damageMult = 1f;
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
-                if (enemy == null || enemy.IsDead || !hitEnemies.Add(enemy)) continue;
+                if (enemy == null || enemy.IsDead || !Query.Visible(owner, blastCenter + Vector3.up * .74f, enemy) || !hitEnemies.Add(enemy)) continue;
 
                 if (!multResolved)
                 {
@@ -298,7 +302,7 @@ namespace Orcos4.Gameplay
                 radial.Normalize();
 
                 Vector3 impulse = radial * blastRadialKnockback + Vector3.up * blastUpwardLaunch;
-                enemy.TakeHit(blastDamage * damageMult, impulse, frostSlowDuration, frostSlowMultiplier);
+                enemy.TakeHit(blastDamage * damageMult, impulse, frostSlowDuration, frostSlowMultiplier, localAttack: true);
                 GameplayVfx.SpawnImpactBurst(enemy.EnemyTransform.position + Vector3.up * 1.1f, frost, Color.white, 10, 8.5f);
             }
 

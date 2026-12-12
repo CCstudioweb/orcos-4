@@ -30,8 +30,17 @@ namespace Orcos4.Gameplay
         public Vector3 gripPositionOffset = Vector3.zero;
         public Vector3 gripEulerOffset = Vector3.zero;
 
-        protected float PrimaryTimer;
-        protected float SecondaryTimer;
+        private float _primaryAt, _secondaryAt;
+        internal readonly CombatQuery Query = new CombatQuery();
+        internal HeroCombatAudio Feedback { get; set; }
+        internal virtual bool AwaitingContact => false;
+        protected virtual float SpecialRecovery => .28f;
+
+        internal void RestoreCooldowns(float primaryAt, float secondaryAt)
+        {
+            _primaryAt = primaryAt;
+            _secondaryAt = secondaryAt;
+        }
 
         // Procedural weapon swing / thrust / 3-phase / channel motion layered on localTransform
         private float _animTimer;
@@ -60,25 +69,13 @@ namespace Orcos4.Gameplay
         private Quaternion _baseLocalRot;
         private bool _basePoseCaptured;
 
-        // Hero attack voice pool (Standard 1..4 on all weapons; Standard 1..4 + Piti 1..4 on Giant Cigarette!)
-        // Fires every 3rd attack so voice lines feel punchy without spamming every swing.
-        private readonly AudioClip[] _stdAttackVoices = new AudioClip[4];
-        private readonly AudioClip[] _pitiAttackVoices = new AudioClip[4];
-        private bool _attackVoicesLoaded;
-        private int _lastAttackVoicePick = -1;
-        private int _attackVoiceHitCounter;
-        private float _attackVoiceCooldown;
+        public float PrimaryCooldownRemaining => Mathf.Max(0f, _primaryAt - Time.time);
+        public float SecondaryCooldownRemaining => Mathf.Max(0f, _secondaryAt - Time.time);
+        public float PrimaryCooldownNormalized => Mathf.Clamp01(PrimaryCooldownRemaining / Mathf.Max(.001f, primaryCooldown));
+        public float SecondaryCooldownNormalized => Mathf.Clamp01(SecondaryCooldownRemaining / Mathf.Max(.001f, secondaryCooldown));
+        public bool CanPrimary => Time.time >= _primaryAt && !AwaitingContact && !IsSecondaryChanneling;
+        public bool CanSecondary => Time.time >= _secondaryAt && !AwaitingContact;
 
-        public float PrimaryCooldownRemaining => Mathf.Max(0f, PrimaryTimer);
-        public float SecondaryCooldownRemaining => Mathf.Max(0f, SecondaryTimer);
-        public float PrimaryCooldownNormalized => primaryCooldown > 0.001f ? Mathf.Clamp01(PrimaryTimer / primaryCooldown) : 0f;
-        public float SecondaryCooldownNormalized => secondaryCooldown > 0.001f ? Mathf.Clamp01(SecondaryTimer / secondaryCooldown) : 0f;
-        public bool CanPrimary => PrimaryTimer <= 0f;
-        public bool CanSecondary => SecondaryTimer <= 0f;
-
-        /// <summary>
-        /// Override to true for hold-to-channel RMB weapons (like Mihail's Giant Cigarette Smoke/Fire Flamethrower).
-        /// </summary>
         public virtual bool SupportsSecondaryChannel => false;
         public virtual bool IsSecondaryChanneling => _isChannelPoseActive;
         protected virtual bool IncludePitiAttackVoices => false;
@@ -97,100 +94,28 @@ namespace Orcos4.Gameplay
 
         protected virtual void Update()
         {
-            float dt = Time.deltaTime;
-            if (PrimaryTimer > 0f) PrimaryTimer = Mathf.Max(0f, PrimaryTimer - dt);
-            if (SecondaryTimer > 0f) SecondaryTimer = Mathf.Max(0f, SecondaryTimer - dt);
-            if (_attackVoiceCooldown > 0f) _attackVoiceCooldown = Mathf.Max(0f, _attackVoiceCooldown - dt);
-
-            UpdateProceduralMotion(dt);
+            UpdateProceduralMotion(Time.deltaTime);
         }
 
         public bool TryPrimaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
         {
-            if (!CanPrimary) return false;
-            PrimaryTimer = primaryCooldown;
-            TryPlayHeroAttackVoice(owner, IncludePitiAttackVoices);
+            if (!owner || !CanPrimary) return false;
+            // Keep the cadence steady when the next frame arrives slightly late.
+            float late = Mathf.Clamp(Time.time - _primaryAt, 0, Mathf.Min(Time.deltaTime, .033f));
+            _primaryAt = Time.time + primaryCooldown - (Time.time - _primaryAt < .04f ? late : 0f);
+            if (Feedback) Feedback.Attack(IncludePitiAttackVoices);
             OnPrimaryAttack(owner, aimPoint, orbitCam);
             return true;
         }
 
         public bool TrySecondaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
         {
-            if (!CanSecondary) return false;
-            SecondaryTimer = secondaryCooldown;
-            TryPlayHeroAttackVoice(owner, IncludePitiAttackVoices);
+            if (!owner || !CanSecondary) return false;
+            _secondaryAt = Time.time + secondaryCooldown;
+            _primaryAt = Mathf.Max(_primaryAt, Time.time + SpecialRecovery);
+            if (Feedback) Feedback.Attack(IncludePitiAttackVoices);
             OnSecondaryAttack(owner, aimPoint, orbitCam);
             return true;
-        }
-
-        protected void TryPlayHeroAttackVoice(Transform owner, bool includePiti)
-        {
-            _attackVoiceHitCounter++;
-            if (_attackVoiceHitCounter % 3 != 0) return;
-
-            if (!_attackVoicesLoaded)
-            {
-                _attackVoicesLoaded = true;
-                for (int i = 0; i < 4; i++)
-                {
-                    _stdAttackVoices[i] = Resources.Load<AudioClip>($"Audio/SFX_AttackStd_{i + 1}");
-                    _pitiAttackVoices[i] = Resources.Load<AudioClip>($"Audio/SFX_Piti_{i + 1}");
-                }
-            }
-
-            if (_attackVoiceCooldown > 0f) return;
-
-            GameObject host = owner != null ? owner.gameObject : gameObject;
-            var src = host.GetComponent<AudioSource>();
-            if (src == null)
-            {
-                src = host.AddComponent<AudioSource>();
-                src.playOnAwake = false;
-                src.loop = false;
-                src.spatialBlend = 0.12f;
-                src.volume = 0.95f;
-            }
-            if (src.isPlaying) return;
-
-            // Build candidate pool: indices 0..3 = Standard, indices 4..7 = Piti (only when includePiti == true)
-            int maxSlot = includePiti ? 8 : 4;
-            int validCount = 0;
-            for (int i = 0; i < maxSlot; i++)
-            {
-                AudioClip c = i < 4 ? _stdAttackVoices[i] : _pitiAttackVoices[i - 4];
-                if (c != null) validCount++;
-            }
-            if (validCount == 0) return;
-
-            int chosen = -1;
-            for (int attempt = 0; attempt < 16; attempt++)
-            {
-                int idx = UnityEngine.Random.Range(0, maxSlot);
-                AudioClip c = idx < 4 ? _stdAttackVoices[idx] : _pitiAttackVoices[idx - 4];
-                if (c != null && (idx != _lastAttackVoicePick || validCount == 1))
-                {
-                    chosen = idx;
-                    break;
-                }
-            }
-            if (chosen < 0)
-            {
-                for (int i = 0; i < maxSlot; i++)
-                {
-                    AudioClip c = i < 4 ? _stdAttackVoices[i] : _pitiAttackVoices[i - 4];
-                    if (c != null) { chosen = i; break; }
-                }
-            }
-            if (chosen < 0) return;
-
-            AudioClip clip = chosen < 4 ? _stdAttackVoices[chosen] : _pitiAttackVoices[chosen - 4];
-            var audioSettings = FindAnyObjectByType<SalouAudioSettings>();
-            _lastAttackVoicePick = chosen;
-            src.clip = clip;
-            src.volume = audioSettings != null ? audioSettings.EffectiveSfxVolume : 0.95f;
-            src.pitch = UnityEngine.Random.Range(0.97f, 1.03f);
-            src.Play();
-            _attackVoiceCooldown = 0.45f;
         }
 
         /// <summary>

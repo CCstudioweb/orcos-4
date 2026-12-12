@@ -15,6 +15,8 @@ namespace Orcos4.Gameplay
     /// </summary>
     public class NavajillaWeapon : WeaponBase
     {
+        internal override bool AwaitingContact => _strikeActive && !_strikeVfxSpawned;
+
         [Header("Primary: Estocada Violenta")]
         public float stabRange = 3.2f;
         public float stabHalfAngleDegrees = 28f;
@@ -198,6 +200,7 @@ namespace Orcos4.Gameplay
             if (!_strikeVfxSpawned)
             {
                 _strikeVfxSpawned = true;
+                if (Feedback) Feedback.Release(this, false);
                 Vector3 tipPos = GetBladeTipPosition();
                 SpawnSilverThrustVfx(origin, tipPos, attackDir, silver, steelIce);
             }
@@ -231,11 +234,11 @@ namespace Orcos4.Gameplay
         private int ApplyPiercingConeSweep(Transform owner, Vector3 origin, Vector3 forward, Color silver, Color steelIce)
         {
             Vector3 probeCenter = origin + forward * (stabRange * 0.50f);
-            Collider[] cols = Physics.OverlapSphere(probeCenter, stabRange * 0.62f, ~0, QueryTriggerInteraction.Ignore);
+            int count = Query.Gather(probeCenter, stabRange * 0.62f, out var cols);
             float minDot = Mathf.Cos(stabHalfAngleDegrees * Mathf.Deg2Rad);
             int newlyHit = 0;
 
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
                 if (enemy == null || enemy.IsDead || _strikeHitEnemies.Contains(enemy)) continue;
@@ -251,7 +254,7 @@ namespace Orcos4.Gameplay
                     if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
                 }
 
-                if (!_strikeHitEnemies.Add(enemy)) continue;
+                if (!Query.Visible(owner, origin, enemy) || !_strikeHitEnemies.Add(enemy)) continue;
 
                 if (!_strikeMultiplierResolved)
                 {
@@ -266,7 +269,7 @@ namespace Orcos4.Gameplay
                     ? Vector3.Slerp(forward, toEnemy / dist, 0.25f).normalized
                     : forward;
                 Vector3 impulse = pushDir * stabKnockback + Vector3.up * stabUpwardLift;
-                enemy.TakeHit(stabDamage * _strikeDamageMultiplier, impulse);
+                enemy.TakeHit(stabDamage * _strikeDamageMultiplier, impulse, localAttack: true);
 
                 Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.05f;
                 GameplayVfx.SpawnImpactBurst(hitPoint, silver, steelIce, 9, 8.2f);
@@ -317,19 +320,20 @@ namespace Orcos4.Gameplay
             }
 
             // Play SFX_DameElMovil respecting SalouAudioSettings.EffectiveSfxVolume
+            if (Feedback) Feedback.Release(this, true);
             PlayDameElMovilSfx();
 
             // Crisp golden-turquoise shockwave cone + shimmering coin/whoosh VFX burst
             SpawnDameElMovilVfx(origin, forward, gold, turquoise);
 
             // Cone damage + heavy slow/stun + gold steal (+15 per enemy, capped at +90 per cast)
-            Collider[] cols = Physics.OverlapSphere(origin, specialRange + 0.5f, ~0, QueryTriggerInteraction.Ignore);
+            int count = Query.Gather(origin, specialRange + 0.5f, out var cols);
             float minDot = Mathf.Cos(specialHalfAngleDegrees * Mathf.Deg2Rad);
             var hitEnemies = new HashSet<IDamageableEnemy>();
             bool multResolved = false;
             float dmgMult = 1f;
 
-            for (int i = 0; i < cols.Length; i++)
+            for (int i = 0; i < count; i++)
             {
                 var enemy = cols[i].GetComponentInParent<IDamageableEnemy>();
                 if (enemy == null || enemy.IsDead || hitEnemies.Contains(enemy)) continue;
@@ -345,7 +349,7 @@ namespace Orcos4.Gameplay
                     if (Vector3.Dot(forward, dirToEnemy) < minDot) continue;
                 }
 
-                if (!hitEnemies.Add(enemy)) continue;
+                if (!Query.Visible(owner, origin, enemy) || !hitEnemies.Add(enemy)) continue;
 
                 if (!multResolved)
                 {
@@ -361,7 +365,7 @@ namespace Orcos4.Gameplay
                     : forward;
                 Vector3 impulse = pushDir * specialKnockback + Vector3.up * specialUpwardLift;
 
-                enemy.TakeHit(specialDamage * dmgMult, impulse, specialSlowDuration, specialSlowMultiplier);
+                enemy.TakeHit(specialDamage * dmgMult, impulse, specialSlowDuration, specialSlowMultiplier, localAttack: true);
 
                 Vector3 hitPos = enemy.EnemyTransform.position + Vector3.up * 1.15f;
                 GameplayVfx.SpawnImpactBurst(hitPos, gold, turquoise, 10, 8.6f);
