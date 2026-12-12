@@ -716,13 +716,14 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: b601adb9ab8eb964782e3c06107ebdb8, type: 3}
   m_Name: 
   m_EditorClassIdentifier: Assembly-CSharp::Orcos4.Gameplay.NavajillaWeapon
-  weaponDisplayName: Navajilla Salou
+  weaponDisplayName: Navajilla Gitana
   category: 0
   primaryAbilityName: "Estocada R\xE1pida"
   secondaryAbilityName: "\xA1Dame el m\xF3vil!"
   primaryCooldown: 0.24
   secondaryCooldown: 4.5
   secondaryManaCost: 28
+  primaryManaCost: 0
   gripPositionOffset: {x: 0, y: 0, z: 0}
   gripEulerOffset: {x: 0, y: 0, z: 0}
   stabRange: 3.2

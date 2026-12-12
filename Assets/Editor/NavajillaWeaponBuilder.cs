@@ -131,7 +131,7 @@ public static class NavajillaWeaponBuilder
 
         // Attach NavajillaWeapon component with exact specs
         var weapon = root.AddComponent<NavajillaWeapon>();
-        weapon.weaponDisplayName = "Navajilla Salou";
+        weapon.weaponDisplayName = "Navajilla Gitana";
         weapon.category = WeaponCategory.Melee;
         weapon.primaryAbilityName = "Estocada Rápida";
         weapon.secondaryAbilityName = "¡Dame el móvil!";

@@ -34,7 +34,7 @@ namespace Orcos4.Gameplay
         public GameObject magicWeaponPrefab;
         public GameObject giantCigaretteWeaponPrefab;
         public GameObject navajillaWeaponPrefab;
-        [Tooltip("Optional; falls back to Resources/Weapons/PF_Weapon_NavajillaGitana.")]
+        [Tooltip("Optional; falls back to Resources/Weapons/PF_Weapon_AssaultRifle.")]
         public GameObject assaultRifleWeaponPrefab;
 
         [Header("References")]
@@ -59,7 +59,7 @@ namespace Orcos4.Gameplay
         {
             if (assaultRifleWeaponPrefab == null)
             {
-                assaultRifleWeaponPrefab = Resources.Load<GameObject>("Weapons/PF_Weapon_NavajillaGitana");
+                assaultRifleWeaponPrefab = Resources.Load<GameObject>("Weapons/PF_Weapon_AssaultRifle");
             }
             return assaultRifleWeaponPrefab;
         }

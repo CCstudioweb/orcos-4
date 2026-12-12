@@ -7,7 +7,7 @@ using UnityEngine.InputSystem;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// Equips modular 4-weapon arsenal (Runic Broadsword, Arcane Staff, Giant Cigarette, Navajilla Salou, Navajilla Gitana rifle) into WeaponSocketManager,
+    /// Equips modular 4-weapon arsenal (Runic Broadsword, Arcane Staff, Giant Cigarette, Navajilla Gitana, Assault Rifle) into WeaponSocketManager,
     /// manages the hero's regenerating Mana pool for channeled RMB abilities (like Mihail's Smoke/Fire Flamethrower),
     /// handles E / Q / Mouse Scroll cycling, and drives LMB primary & RMB secondary / hold-channel attacks.
     /// </summary>
@@ -16,7 +16,7 @@ namespace Orcos4.Gameplay
     {
         private const int WeaponSlotCount = 5;
 
-        [Header("Modular Loadout Prefabs (0=Melee, 1=Magic, 2=Giant Cigarette, 3=Navajilla, 4=Navajilla Gitana rifle)")]
+        [Header("Modular Loadout Prefabs (0=Melee, 1=Magic, 2=Giant Cigarette, 3=Navajilla, 4=Assault Rifle)")]
         public GameObject meleeWeaponPrefab;
         public GameObject magicWeaponPrefab;
         public GameObject giantCigaretteWeaponPrefab;

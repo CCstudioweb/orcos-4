@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// 5th Swappable Weapon: "Navajilla Gitana" — full-auto assault rifle with a folding-knife bayonet.
+    /// 5th Swappable Weapon: "Rifle de Asalto" — full-auto assault rifle.
     /// - LMB ("Ráfaga"): ~545 RPM (0.11s CD) hitscan rifle with dynamic spread bloom,
     ///   30-round magazine + tactical reload ([R] or auto on empty), headshot detection (1.65x crit +
     ///   SFX_HeadshotDink + EnemyAgent headshot reaction + gold-crimson hitmarker), muzzle PointLight flash,
@@ -78,9 +78,9 @@ namespace Orcos4.Gameplay
 
         private void Awake()
         {
-            if (string.IsNullOrEmpty(weaponDisplayName) || weaponDisplayName == "Starter Weapon")
+            if (string.IsNullOrEmpty(weaponDisplayName) || weaponDisplayName == "Starter Weapon" || weaponDisplayName == "Navajilla Gitana")
             {
-                weaponDisplayName = "Navajilla Gitana";
+                weaponDisplayName = "Rifle de Asalto";
             }
             category = WeaponCategory.Magic;
             if (string.IsNullOrEmpty(primaryAbilityName) || primaryAbilityName == "Attack")

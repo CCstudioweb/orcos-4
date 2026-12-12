@@ -1000,7 +1000,7 @@ namespace Orcos4.Gameplay
             bool isMagic = weapon != null && weapon.category == WeaponCategory.Magic && rifle == null;
             Color wAccent = rifle != null ? new Color(1.00f, 0.80f, 0.30f, 1f) : isCigarette ? _colEmber : (isNavajilla ? new Color(0.88f, 0.94f, 1.0f, 1f) : (isMagic ? _colTurquoise : _colGold));
             Texture2D wIcon = rifle != null ? _iconRifleTex : isCigarette ? _iconCigaretteTex : (isNavajilla ? _iconNavajillaTex : (isMagic ? _iconStaffTex : _iconSwordTex));
-            string wName = rifle != null ? "Gitana" : isCigarette ? "Piti" : (isNavajilla ? "Navajilla" : (isMagic ? "Bastón" : "Espada"));
+            string wName = rifle != null ? "Rifle" : isCigarette ? "Piti" : (isNavajilla ? "Navajilla" : (isMagic ? "Bastón" : "Espada"));
             string wFooter = weapon == null ? ""
                 : rifle != null ? (rifle.IsReloading ? "RECARGA" : $"{rifle.CurrentAmmo}/{rifle.MaxAmmo}")
                 : (weapon.IsSecondaryChanneling ? "FUEGO"
@@ -1912,7 +1912,7 @@ namespace Orcos4.Gameplay
         {
             var tex = BeginIconTex(s, out Color[] px);
             // Assault rifle on a diagonal: wooden stock (bottom-left), dark receiver, gold banana magazine,
-            // steel barrel and the folding-knife bayonet glinting at the top-right.
+            // steel barrel with a brass muzzle at the top-right.
             Color wood = new Color(0.62f, 0.34f, 0.16f, 1f);
             Color gun = new Color(0.22f, 0.25f, 0.30f, 1f);
             Color gold = new Color(1.00f, 0.80f, 0.26f, 1f);
@@ -1923,7 +1923,6 @@ namespace Orcos4.Gameplay
             PaintSeg(px, s, s * 0.34f, s * 0.36f, s * 0.36f, s * 0.22f, s * 0.045f, wood);
             PaintSeg(px, s, s * 0.56f, s * 0.58f, s * 0.70f, s * 0.68f, s * 0.07f, wood);
             PaintSeg(px, s, s * 0.66f, s * 0.68f, s * 0.86f, s * 0.82f, s * 0.035f, steel);
-            PaintSeg(px, s, s * 0.70f, s * 0.62f, s * 0.92f, s * 0.76f, s * 0.03f, new Color(1f, 1f, 1f, 1f));
             PaintDisc(px, s, s * 0.86f, s * 0.82f, s * 0.04f, gold);
             tex.SetPixels(px);
             tex.Apply();

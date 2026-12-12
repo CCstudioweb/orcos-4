@@ -199,7 +199,7 @@ namespace Orcos4.Multiplayer
 
             if (fx.weaponIndex == 4)
             {
-                // Navajilla Gitana rifle: muzzle flash + tracer burst, or the grenade blast
+                // Assault rifle: muzzle flash + tracer burst, or the grenade blast
                 Color muzzleGold = new Color(1.00f, 0.90f, 0.38f, 1f);
                 Color muzzleOrange = new Color(1.00f, 0.52f, 0.12f, 1f);
                 Color turquoise = new Color(0.04f, 0.88f, 1.00f, 1f);
@@ -216,7 +216,7 @@ namespace Orcos4.Multiplayer
             }
             else if (fx.weaponIndex == 3)
             {
-                // Navajilla Salou: razor silver thrust or golden-turquoise shockwave cone
+                // Navajilla Gitana: razor silver thrust or golden-turquoise shockwave cone
                 Color silver = new Color(0.92f, 0.96f, 1.00f, 1f);
                 Color gold = new Color(1.00f, 0.84f, 0.22f, 1f);
                 Color turquoise = new Color(0.00f, 0.84f, 0.96f, 1f);

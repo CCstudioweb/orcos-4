@@ -5,7 +5,7 @@ using UnityEngine;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// 4th Swappable Weapon: "Navajilla Salou" — ultra-fast stylized silver folding stiletto pocket-knife!
+    /// 4th Swappable Weapon: "Navajilla Gitana" — ultra-fast stylized silver folding stiletto pocket-knife!
     /// - LMB ("Estocada Rápida"): Razor-fast violent forward stabbing thrust (0.065s wind-up),
     ///   narrow 3.2m piercing cone, 36 base damage (+ David melee passive & Nacho 3rd-hit crit),
     ///   silver-white glint thrust VFX, and tactile camera recoil kick.
@@ -65,7 +65,7 @@ namespace Orcos4.Gameplay
         {
             if (string.IsNullOrEmpty(weaponDisplayName) || weaponDisplayName == "Starter Weapon")
             {
-                weaponDisplayName = "Navajilla Salou";
+                weaponDisplayName = "Navajilla Gitana";
             }
             category = WeaponCategory.Melee;
             if (string.IsNullOrEmpty(primaryAbilityName) || primaryAbilityName == "Attack")
