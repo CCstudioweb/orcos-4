@@ -1,4 +1,4 @@
-﻿using System.Collections.Generic;
+using System.Collections.Generic;
 using UnityEditor;
 using UnityEngine;
 using static UnityEngine.Mathf;
@@ -177,9 +177,11 @@ public static class SalouTerrace
     // circle intersections, so neither the coping nor the water overlaps.
     static void Pool(Model g)
     {
-        Vector3 main=Point(10.5f,-43.5f),small=Point(14,-49.5f);
+        var center=Orcos4.Environment.TerrassaPools.Main;
+        var lobe=Orcos4.Environment.TerrassaPools.Lobe;
+        Vector3 main=Point(center.x,center.y),small=Point(lobe.x,lobe.y);
         float distance=Vector3.Distance(main,small);
-        const float radius=6.08f,minor=2.74f;
+        const float radius=Orcos4.Environment.TerrassaPools.Radius,minor=Orcos4.Environment.TerrassaPools.LobeRadius;
         var axis=(small-main)/distance;
         var chord=main+axis*((radius*radius-minor*minor+distance*distance)/(2*distance));
         void Arc(Vector3 center,Vector3 other,float r,float r2,int count)

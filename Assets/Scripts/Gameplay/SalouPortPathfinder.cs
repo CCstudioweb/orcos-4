@@ -213,6 +213,8 @@ namespace Orcos4.Gameplay
         private bool SampleStaticDryGround(float wx, float wz, out float bestY)
         {
             bestY = -999f;
+            // Keep the outside marching files clear of the coping too.
+            if (Orcos4.Environment.TerrassaPools.Contains(wx,wz,agentRadius+1f)) return false;
             int count = Physics.RaycastNonAlloc(new Vector3(wx, 10f, wz), Vector3.down, _rayBuf, 12f, ~0, QueryTriggerInteraction.Ignore);
             for (int i = 0; i < count; i++)
             {
@@ -220,6 +222,7 @@ namespace Orcos4.Gameplay
                 if (h.collider == null) continue;
                 if (IsIgnoredDynamicCollider(h.collider)) continue;
                 string cn = h.collider.name;
+                if (cn.Contains("Terrassa - taules")) return false;
                 if (cn.Contains("Water") || cn.Contains("Sea") || cn.Contains("Ocean") ||
                     cn.Contains("Slat_") || cn.Contains("CrossBeam_") || cn.Contains("MainBeam_") ||
                     cn.Contains("Roof") || cn.Contains("Canopy"))

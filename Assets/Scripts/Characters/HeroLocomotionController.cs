@@ -1,4 +1,5 @@
 using Orcos4.Gameplay;
+using Orcos4.Environment;
 using Orcos4.Multiplayer;
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -67,6 +68,10 @@ namespace Orcos4.Characters
         // Visual-only juice state applied exclusively to the child rig root in LateUpdate
         // (never tilts CharacterController and keeps visual root localPosition pinned at feet Y=0)
         private Transform _visualRoot;
+        private Transform _leftSole, _rightSole;
+        private Vector3[] _leftContact, _rightContact;
+        private Vector3 _restRigPosition;
+        private float _soleLift;
         private Quaternion _visualBaseRot = Quaternion.identity;
         private Vector3 _visualBaseScale = Vector3.one;
         private Vector3 _visualUpMask = Vector3.up;
@@ -151,6 +156,13 @@ namespace Orcos4.Characters
             _animator = GetComponentInChildren<Animator>();
             CacheAnimatorParameters();
             ResolveVisualRoot();
+            if (_visualRoot && _animator && _animator.isHuman)
+            {
+                _restRigPosition = _visualRoot.localPosition;
+                _leftSole = _animator.GetBoneTransform(HumanBodyBones.LeftFoot);
+                _rightSole = _animator.GetBoneTransform(HumanBodyBones.RightFoot);
+                CacheBootContacts();
+            }
             _lastSafeGroundPos = transform.position;
             _hasSafeGround = true;
             _prevYawDegrees = transform.eulerAngles.y;
@@ -429,7 +441,7 @@ namespace Orcos4.Characters
             if (grounded)
             {
                 _coyoteTimer = coyoteTime;
-                if (transform.position.y > 1.33f && transform.position.y < 1.95f)
+                if (transform.position.y > 1.33f && transform.position.y < 1.95f && !TerrassaPools.InWater(transform.position))
                 {
                     _lastSafeGroundPos = transform.position;
                     _hasSafeGround = true;
@@ -557,11 +569,12 @@ namespace Orcos4.Characters
             }
 
             // Rescue hero to the NEAREST DRY LAND point if they fall into the Mediterranean Sea!
-            if (transform.position.y <= Mathf.Max(.08f, waterRescueY) && _velocity.y <= 0f)
+            bool pool = TerrassaPools.InWater(transform.position);
+            if ((pool || transform.position.y <= Mathf.Max(.08f, waterRescueY)) && _velocity.y <= 0f)
             {
                 Vector3 waterPos = transform.position;
                 Vector3 rescuePos = FindNearestDryLandPosition(waterPos);
-                GameplayVfx.SpawnWaterSplash(new Vector3(waterPos.x, 0.15f, waterPos.z));
+                GameplayVfx.SpawnWaterSplash(new Vector3(waterPos.x, pool ? TerrassaPools.SurfaceY : .15f, waterPos.z));
 
                 _cc.enabled = false;
                 transform.position = rescuePos;
@@ -697,6 +710,81 @@ namespace Orcos4.Characters
             }
         }
 
+        // Each outfit has a different ankle pivot and heel. Sample the boot once,
+        // in the spawn pose, then follow a small set of support points per foot.
+        private void CacheBootContacts()
+        {
+            var skin = GetComponentInChildren<SkinnedMeshRenderer>();
+            if (!skin || !skin.sharedMesh || !_leftSole || !_rightSole) return;
+            var baked = new Mesh();
+            skin.BakeMesh(baked);
+            var vertices = baked.vertices;
+            Destroy(baked);
+            var localToWorld = skin.transform.localToWorldMatrix;
+            var left = new System.Collections.Generic.List<Vector3>(384);
+            var right = new System.Collections.Generic.List<Vector3>(384);
+            Vector3 a = _leftSole.position, b = _rightSole.position;
+            foreach (var vertex in vertices)
+            {
+                var point = localToWorld.MultiplyPoint3x4(vertex);
+                if (point.y > Mathf.Max(a.y,b.y) + .025f) continue;
+                float dl = (point-a).sqrMagnitude, dr = (point-b).sqrMagnitude;
+                if (Mathf.Min(dl,dr) < .12f) (dl < dr ? left : right).Add(point);
+            }
+
+            Vector3[] Hull(Transform bone, System.Collections.Generic.List<Vector3> samples)
+            {
+                if (samples.Count == 0) return null;
+                var hull = new System.Collections.Generic.List<Vector3>(18);
+                for (int i = -4; i <= 4; ++i)
+                {
+                    float angle = i * 15 * Mathf.Deg2Rad;
+                    for (int j = -1; j <= 1; ++j)
+                    {
+                        Vector3 dir = transform.TransformDirection(j*.29f, Mathf.Cos(angle), Mathf.Sin(angle));
+                        float min = float.MaxValue;
+                        Vector3 support = default;
+                        foreach (var v in samples)
+                        {
+                            float d = Vector3.Dot(v, dir);
+                            if (d >= min) continue;
+                            min = d;
+                            support = v;
+                        }
+                        var local = bone.InverseTransformPoint(support);
+                        if (!hull.Contains(local)) hull.Add(local);
+                    }
+                }
+                return hull.ToArray();
+            }
+            _leftContact = Hull(_leftSole,left);
+            _rightContact = Hull(_rightSole,right);
+        }
+
+        private static float SoleY(Transform bone, Vector3[] points)
+        {
+            var mat = bone.localToWorldMatrix;
+            float lowest = float.MaxValue;
+            foreach (var p in points)
+                lowest = Mathf.Min(lowest, mat.m10*p.x + mat.m11*p.y + mat.m12*p.z + mat.m13);
+            return lowest;
+        }
+
+        private void AlignSoles()
+        {
+            if (_leftContact == null || _rightContact == null || !_leftSole || !_rightSole) return;
+            _visualRoot.localPosition = _restRigPosition;
+            float lift = 0;
+            if (IsGrounded)
+            {
+                float lowest = Mathf.Min(SoleY(_leftSole,_leftContact),SoleY(_rightSole,_rightContact));
+                lift = Mathf.Clamp(transform.position.y-lowest,0f,.112f);
+            }
+            // Resolve penetration now and settle the rig as the other foot lands.
+            _soleLift = Mathf.Max(lift,_soleLift-1.6f*Time.deltaTime);
+            if (_soleLift>.0001f) _visualRoot.position+=Vector3.up*_soleLift;
+        }
+
         private void LateUpdate()
         {
             if (!isLocallyControlled || !_visualRootReady || _visualRoot == null) return;
@@ -714,6 +802,7 @@ namespace Orcos4.Characters
                 Mathf.Lerp(horizScale, vertScale, _visualUpMask.y),
                 Mathf.Lerp(horizScale, vertScale, _visualUpMask.z));
             _visualRoot.localScale = Vector3.Scale(_visualBaseScale, squashFactors);
+            AlignSoles();
         }
 
         // The sea has a solid collider at y = 0. Search the actual quay mesh, not
@@ -726,7 +815,7 @@ namespace Orcos4.Characters
             if (!quay) return best;
 
             float top = quay.bounds.max.y + .2f;
-            bool IsQuay(Vector3 p) => quay.Raycast(new Ray(new Vector3(p.x, top, p.z), Vector3.down), out var h, .55f)
+            bool IsQuay(Vector3 p) => !TerrassaPools.Contains(p.x,p.z,.23f) && quay.Raycast(new Ray(new Vector3(p.x, top, p.z), Vector3.down), out var h, .55f)
                 && h.normal.y > .83f;
             bool Fits(Vector3 p, out Vector3 standing)
             {

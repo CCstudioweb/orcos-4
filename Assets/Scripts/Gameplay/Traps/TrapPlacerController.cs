@@ -448,11 +448,13 @@ namespace Orcos4.Gameplay
 
         private bool Supported(Vector3 pos, int slot, float yaw)
         {
-            Vector2 size=HalfSize(slot,yaw)*.92f;
+            if (Orcos4.Environment.TerrassaPools.Contains(pos.x,pos.z,.25f) || pos.y>2.25f) return false;
+            Vector2 size=HalfSize(slot,yaw)*.96f;
             for (int i=0; i<4; ++i)
             {
                 Vector3 p=pos+new Vector3((i&1)==0?size.x:-size.x,.34f,(i&2)==0?size.y:-size.y);
-                if (!Physics.Raycast(p,Vector3.down,out var hit,.59f,~0,QueryTriggerInteraction.Ignore) ||
+                if (Orcos4.Environment.TerrassaPools.Contains(p.x,p.z,.21f) ||
+                    !Physics.Raycast(p,Vector3.down,out var hit,.59f,~0,QueryTriggerInteraction.Ignore) ||
                     hit.normal.y<.85f || hit.point.y<minGroundY || Mathf.Abs(hit.point.y-pos.y)>.24f) return false;
             }
             return true;

@@ -751,7 +751,7 @@ namespace Orcos4.Gameplay
             }
 
             // Mediterranean Sea SPLASH KO Check!
-            if (!_drowned && transform.position.y <= waterSurfaceY + 0.35f)
+            if (!_drowned && (transform.position.y <= waterSurfaceY + .35f || Orcos4.Environment.TerrassaPools.InWater(transform.position)))
             {
                 TriggerHarborSplashKO();
                 return;
@@ -1138,7 +1138,9 @@ namespace Orcos4.Gameplay
             if (_burnVfxRig != null) _burnVfxRig.ExtinguishImmediate();
             _health = 0f;
 
-            Vector3 splashPos = new Vector3(transform.position.x, waterSurfaceY + 0.05f, transform.position.z);
+            float surface = Orcos4.Environment.TerrassaPools.InWater(transform.position)
+                ? Orcos4.Environment.TerrassaPools.SurfaceY : waterSurfaceY;
+            Vector3 splashPos = new Vector3(transform.position.x, surface + .05f, transform.position.z);
             GameplayVfx.SpawnWaterSplash(splashPos);
 
             if (!_reportedCompletion)

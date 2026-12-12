@@ -2526,54 +2526,28 @@ public static class SalouPortBuilder
         rift.transform.position = pos;
         rift.transform.rotation = Quaternion.Euler(0f, -8f, 0f);
 
-        // Sleek Orcs Must Die! 3 style circular glowing floor Rift vortex + sculpted low arcane stone-and-gold archway (~4.2m max height — ZERO tall sky stick!)
-        CreatePart(rift.transform, "Rift_StonePedestal", PrimitiveType.Cylinder, new Vector3(0f, 0.08f, 0f), new Vector3(5.0f, 0.08f, 5.0f), mats["seawall"]);
-        CreatePart(rift.transform, "Rift_GoldOuterRing", PrimitiveType.Cylinder, new Vector3(0f, 0.14f, 0f), new Vector3(4.35f, 0.06f, 4.35f), mats["riftGold"]);
-        CreatePart(rift.transform, "Rift_FloorVortexOuter", PrimitiveType.Cylinder, new Vector3(0f, 0.17f, 0f), new Vector3(3.75f, 0.04f, 3.75f), mats["riftFloorGlow"]);
-        CreatePart(rift.transform, "Rift_FloorVortexCore", PrimitiveType.Cylinder, new Vector3(0f, 0.20f, 0f), new Vector3(2.45f, 0.03f, 2.45f), mats["riftCore"]);
-
-        // 8 sculpted gold arcane floor rune stones orbiting the floor vortex
-        for (int r = 0; r < 8; r++)
+        var pivot = new GameObject("Rift_Levitating_OrbPivot");
+        pivot.transform.SetParent(rift.transform, false);
+        pivot.transform.localPosition = Vector3.up * 2.43f;
+        pivot.AddComponent<Orcos4.Gameplay.FloatingRiftOrb>();
+        foreach (bool core in new[]{ true,false })
         {
-            float ang = r * 45f * Mathf.Deg2Rad;
-            CreatePart(rift.transform, $"FloorRune_{r}", PrimitiveType.Cube,
-                new Vector3(Mathf.Cos(ang) * 2.02f, 0.22f, Mathf.Sin(ang) * 2.02f),
-                new Vector3(0.32f, 0.12f, 0.20f), mats["riftGold"], new Vector3(0f, -r * 45f, 0f));
+            var sphere = GameObject.CreatePrimitive(PrimitiveType.Sphere);
+            sphere.name = core ? "Rift_BlueOrb_Core" : "Rift_BlueOrb_Aura";
+            sphere.transform.SetParent(pivot.transform,false);
+            sphere.transform.localScale = Vector3.one * (core ? 1.15f : 1.62f);
+            UnityEngine.Object.DestroyImmediate(sphere.GetComponent<Collider>());
+            var renderer = sphere.GetComponent<MeshRenderer>();
+            renderer.sharedMaterial = mats[core ? "riftCore" : "riftFloorGlow"];
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
-
-        // Sculpted curved low stone-and-gold arcane archway (11 curved arch segments rising cleanly to ~4.1m!)
-        int archSegs = 11;
-        float archRadius = 2.05f;
-        float archCenterY = 1.95f;
-        for (int a = 0; a < archSegs; a++)
-        {
-            float deg = Mathf.Lerp(-108f, 108f, a / (float)(archSegs - 1));
-            float rad = deg * Mathf.Deg2Rad;
-            Vector3 segPos = new Vector3(Mathf.Sin(rad) * archRadius, archCenterY + Mathf.Cos(rad) * archRadius, 0f);
-            bool isKeystone = (a == archSegs / 2);
-            CreatePart(rift.transform, $"ArchStone_{a}", PrimitiveType.Cube,
-                segPos,
-                isKeystone ? new Vector3(0.68f, 0.72f, 0.62f) : new Vector3(0.48f, 0.68f, 0.50f),
-                (a % 2 == 0) ? mats["seawall"] : mats["riftGold"],
-                new Vector3(0f, 0f, -deg));
-        }
-        // Flared stone pillar bases anchoring the curved arch
-        CreatePart(rift.transform, "Arch_Base_L", PrimitiveType.Cube, new Vector3(-2.05f, 0.65f, 0f), new Vector3(0.74f, 1.30f, 0.72f), mats["seawall"]);
-        CreatePart(rift.transform, "Arch_Base_R", PrimitiveType.Cube, new Vector3(2.05f, 0.65f, 0f), new Vector3(0.74f, 1.30f, 0.72f), mats["seawall"]);
-
-        // Thin glowing inner arcane portal vortex disc (fits snugly inside the curved arch!)
-        CreatePart(rift.transform, "Rift_InnerVortex", PrimitiveType.Cylinder, new Vector3(0f, 2.05f, 0f), new Vector3(3.15f, 0.06f, 3.15f), mats["riftCore"], new Vector3(90f, 0f, 0f));
-        CreatePart(rift.transform, "Rift_KeystoneCrystal", PrimitiveType.Sphere, new Vector3(0f, 4.18f, 0f), new Vector3(0.48f, 0.62f, 0.48f), mats["riftCore"]);
-
-        // Subtle cyan arcane point light illuminating the surrounding stone terrace
-        var glowGo = new GameObject("Rift_ArcaneLight");
-        glowGo.transform.SetParent(rift.transform, false);
-        glowGo.transform.localPosition = new Vector3(0f, 2.1f, -0.5f);
-        var ptLight = glowGo.AddComponent<Light>();
-        ptLight.type = LightType.Point;
-        ptLight.color = new Color(0.18f, 0.90f, 1.0f);
-        ptLight.intensity = 4.5f;
-        ptLight.range = 10f;
+        var lamp = new GameObject("Rift_ArcaneLight");
+        lamp.transform.SetParent(pivot.transform,false);
+        var glow = lamp.AddComponent<Light>();
+        glow.type = LightType.Point;
+        glow.color = new Color(.07f,.76f,1);
+        glow.range = 5.1f;
+        glow.intensity = 2.2f;
     }
 
     private static void CreateLaneWaypoints(Transform parent, string laneName, Vector3[] points)
