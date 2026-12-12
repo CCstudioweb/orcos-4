@@ -33,8 +33,8 @@ namespace Orcos4.Gameplay
         private float _rotationYaw;
 
         private GameObject _ghostRoot;
-        private GameObject _ghostBody;
-        private GameObject _ghostArrow;
+        private MeshFilter _ghostBody;
+        private readonly Mesh[] _previews = new Mesh[4];
         private Material _ghostMat;
         private bool _hasValidPlacement;
         private Vector3 _snappedPos;
@@ -160,6 +160,7 @@ namespace Orcos4.Gameplay
             }
             if (_ghostRoot != null) Destroy(_ghostRoot);
             if (_ghostMat != null) Destroy(_ghostMat);
+            foreach (var shape in _previews) if (shape) Destroy(shape);
         }
 
         private void HandleRemoteTrapPlaced(CoopTrapEventPayload evt)
@@ -185,7 +186,8 @@ namespace Orcos4.Gameplay
         {
             GameObject prefab = GetTrapPrefab(slot);
             if (prefab == null) return null;
-            if (OverlapsExistingTrap(pos, 1.15f)) return null;
+            yaw = Mathf.Round(yaw/90f)*90f;
+            if (OverlapsExistingTrap(pos,slot,yaw) || !Supported(pos,slot,yaw)) return null;
             if (slot == 0 && RefreshBarricadeCount() >= MaxBarricadeCount) return null;
 
             if (spendGoldOnHost && waveManager != null && (_coop == null || !_coop.IsRemoteClient))
@@ -265,7 +267,7 @@ namespace Orcos4.Gameplay
             }
 
             _barricadeCountRefreshTimer -= Time.deltaTime;
-            if (_barricadeCountRefreshTimer <= 0f)
+            if (_inPlacementMode && _selectedSlot==0 && _barricadeCountRefreshTimer <= 0f)
             {
                 RefreshBarricadeCount();
             }
@@ -390,8 +392,8 @@ namespace Orcos4.Gameplay
             _ghostRoot.transform.rotation = rot;
 
             bool flatAndDry = bestHit.normal.y > .85f && gy > minGroundY && snapHit.collider != null &&
-                snapHit.normal.y > .85f && Mathf.Abs(gy - bestHit.point.y) < .42f;
-            bool clearOfOtherTraps = !OverlapsExistingTrap(_snappedPos, 1.35f);
+                snapHit.normal.y > .85f && Mathf.Abs(gy - bestHit.point.y) < .42f && Supported(_snappedPos,_selectedSlot,_rotationYaw);
+            bool clearOfOtherTraps = !OverlapsExistingTrap(_snappedPos,_selectedSlot,_rotationYaw);
             bool clearOfHero = heroTf == null || Vector3.Distance(new Vector3(heroTf.position.x, 0f, heroTf.position.z), new Vector3(gx, 0f, gz)) > (_selectedSlot == 0 ? 1.45f : 0.4f);
             int cost = GetTrapCost(_selectedSlot);
             bool canAfford = waveManager == null || waveManager.Gold >= cost;
@@ -423,11 +425,11 @@ namespace Orcos4.Gameplay
                 !clearOfHero ? "Aléjate un paso" :
                 !clearOfOtherTraps ? "Casilla ocupada" :
                 !underBarricadeCap ? "Límite de barricadas" :
-                !pathStaysOpen ? "Deja un paso hacia la grieta" :
+                !pathStaysOpen ? "Deja paso hacia la fisura" :
                 !canAfford ? $"Faltan {cost - waveManager.Gold} de oro" : GetTrapName(_selectedSlot);
 
             Color tint = _hasValidPlacement
-                ? new Color(0.18f, 0.95f, 0.44f, 0.48f)
+                ? new Color(0.06f, 0.91f, 0.78f, 0.48f)
                 : new Color(0.96f, 0.22f, 0.22f, 0.52f);
             if (_ghostMat != null)
             {
@@ -436,16 +438,38 @@ namespace Orcos4.Gameplay
             }
         }
 
-        private bool OverlapsExistingTrap(Vector3 pos, float minSpacing)
+        // All rotations are snapped to quarter turns. Use the same footprint during
+        // preview and host validation, including the narrow side of barricades.
+        private static Vector2 HalfSize(int slot, float yaw)
         {
-            int count = Physics.OverlapBoxNonAlloc(pos + Vector3.up * .45f, new Vector3(minSpacing, 1, minSpacing),
-                _nearby, Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
-            for (int i = 0; i < count; ++i)
+            if (slot != 0) return Vector2.one * (slot==3 ? 1.30f : 1.20f);
+            return (Mathf.RoundToInt(yaw / 90f) & 1)==0 ? new Vector2(1.20f,.38f) : new Vector2(.38f,1.20f);
+        }
+
+        private bool Supported(Vector3 pos, int slot, float yaw)
+        {
+            Vector2 size=HalfSize(slot,yaw)*.92f;
+            for (int i=0; i<4; ++i)
             {
-                var trap = _nearby[i].GetComponentInParent<TrapBase>();
-                if (!trap) continue;
-                var delta = trap.transform.position - pos;
-                if (delta.x * delta.x + delta.z * delta.z < minSpacing * minSpacing) return true;
+                Vector3 p=pos+new Vector3((i&1)==0?size.x:-size.x,.34f,(i&2)==0?size.y:-size.y);
+                if (!Physics.Raycast(p,Vector3.down,out var hit,.59f,~0,QueryTriggerInteraction.Ignore) ||
+                    hit.normal.y<.85f || hit.point.y<minGroundY || Mathf.Abs(hit.point.y-pos.y)>.24f) return false;
+            }
+            return true;
+        }
+
+        private bool OverlapsExistingTrap(Vector3 pos, int slot, float yaw)
+        {
+            Vector2 half=HalfSize(slot,yaw);
+            int count = Physics.OverlapBoxNonAlloc(pos+Vector3.up*.42f, new Vector3(half.x+.16f,.74f,half.y+.16f),
+                _nearby, Quaternion.identity, ~0, QueryTriggerInteraction.Collide);
+            for (int i=0; i<count; ++i)
+            {
+                var t = _nearby[i].GetComponentInParent<TrapBase>();
+                if (!t || !t.isActiveAndEnabled) continue;
+                var delta = t.transform.position - pos;
+                Vector2 limit = half + HalfSize((int)t.trapKind,t.transform.eulerAngles.y);
+                if (Mathf.Abs(delta.x)<limit.x-.025f && Mathf.Abs(delta.z)<limit.y-.025f) return true;
             }
             return count == _nearby.Length;
         }
@@ -474,7 +498,7 @@ namespace Orcos4.Gameplay
                 if (_blockedAllPaths)
                 {
                     if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
-                    if (_hud != null) _hud.ShowToast("¡No puedes cerrar todos los caminos a la Grieta!", new Color(0.96f, 0.28f, 0.24f), 2.0f);
+                    if (_hud != null) _hud.ShowToast("¡Deja un camino hasta la fisura!", new Color(0.96f, 0.28f, 0.24f), 2.0f);
                 }
                 return;
             }
@@ -553,62 +577,57 @@ namespace Orcos4.Gameplay
 
         private void CreateGhostVisual()
         {
-            Shader shader = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("Sprites/Default");
-            _ghostMat = new Material(shader);
-            // Configure URP Unlit transparency cleanly
-            if (_ghostMat.HasProperty("_Surface")) _ghostMat.SetFloat("_Surface", 1f);
-            if (_ghostMat.HasProperty("_Blend")) _ghostMat.SetFloat("_Blend", 0f);
-            if (_ghostMat.HasProperty("_SrcBlend")) _ghostMat.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
-            if (_ghostMat.HasProperty("_DstBlend")) _ghostMat.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-            if (_ghostMat.HasProperty("_ZWrite")) _ghostMat.SetFloat("_ZWrite", 0f);
-            _ghostMat.renderQueue = 3000;
-
-            _ghostRoot = new GameObject("TrapGhostPreview");
-            _ghostBody = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            _ghostBody.name = "GhostBody";
-            Destroy(_ghostBody.GetComponent<Collider>());
-            _ghostBody.transform.SetParent(_ghostRoot.transform, false);
-            _ghostBody.GetComponent<Renderer>().sharedMaterial = _ghostMat;
-
-            // Directional forward arrow (shows Spring Flip launch direction / Barricade facing!)
-            _ghostArrow = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            _ghostArrow.name = "GhostDirectionArrow";
-            Destroy(_ghostArrow.GetComponent<Collider>());
-            _ghostArrow.transform.SetParent(_ghostRoot.transform, false);
-            _ghostArrow.transform.localPosition = new Vector3(0f, 0.25f, 1.35f);
-            _ghostArrow.transform.localScale = new Vector3(0.45f, 0.14f, 0.85f);
-            _ghostArrow.GetComponent<Renderer>().sharedMaterial = _ghostMat;
-
-            UpdateGhostShape();
+            // Build from the real render meshes only. Previewing a trap must not run
+            // any placement effects, add colliders or register it in the game.
+            _ghostMat = new Material(Resources.Load<Shader>("VFX/TrapPreview"));
+            _ghostRoot = new GameObject("Vista previa de trampa");
             _ghostRoot.SetActive(false);
+            _ghostBody = _ghostRoot.AddComponent<MeshFilter>();
+            var renderer = _ghostRoot.AddComponent<MeshRenderer>();
+            renderer.sharedMaterial = _ghostMat;
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
         }
 
         private void UpdateGhostShape()
         {
-            if (_ghostBody == null) return;
-            switch (_selectedSlot)
+            if (!_ghostBody) return;
+            var pf = GetTrapPrefab(_selectedSlot);
+            if (!pf) { _ghostBody.sharedMesh=null; return; }
+            if (!_previews[_selectedSlot])
             {
-                case 0: // Barricada (2.4m wide, 1.5m tall, 0.75m deep)
-                    _ghostBody.transform.localPosition = new Vector3(0f, 0.75f, 0f);
-                    _ghostBody.transform.localScale = new Vector3(2.4f, 1.5f, 0.75f);
-                    if (_ghostArrow != null) _ghostArrow.SetActive(true);
-                    break;
-                case 1: // Pinchos (2.4 x 2.4 floor grate)
-                    _ghostBody.transform.localPosition = new Vector3(0f, 0.08f, 0f);
-                    _ghostBody.transform.localScale = new Vector3(2.4f, 0.14f, 2.4f);
-                    if (_ghostArrow != null) _ghostArrow.SetActive(false);
-                    break;
-                case 2: // Muelle (2.4 x 2.4 spring flip-pad + forward launch arrow!)
-                    _ghostBody.transform.localPosition = new Vector3(0f, 0.10f, 0f);
-                    _ghostBody.transform.localScale = new Vector3(2.4f, 0.18f, 2.4f);
-                    if (_ghostArrow != null) _ghostArrow.SetActive(true);
-                    break;
-                case 3: // Alquitran (2.6 x 2.6 tar tile)
-                    _ghostBody.transform.localPosition = new Vector3(0f, 0.05f, 0f);
-                    _ghostBody.transform.localScale = new Vector3(2.6f, 0.08f, 2.6f);
-                    if (_ghostArrow != null) _ghostArrow.SetActive(false);
-                    break;
+                var parts=pf.GetComponentsInChildren<MeshFilter>(true);
+                var geometry=new System.Collections.Generic.List<CombineInstance>(parts.Length+1);
+                var basis=pf.transform.worldToLocalMatrix;
+                foreach (var part in parts)
+                {
+                    if (!part.sharedMesh || !part.sharedMesh.isReadable) continue;
+                    for (int sub=0; sub<part.sharedMesh.subMeshCount; ++sub)
+                        geometry.Add(new CombineInstance
+                        {
+                            mesh=part.sharedMesh, subMeshIndex=sub,
+                            transform=basis * part.transform.localToWorldMatrix
+                        });
+                }
+                Mesh arrow=null;
+                if (_selectedSlot==0 || _selectedSlot==2)
+                {
+                    arrow = new Mesh();
+                    float z = _selectedSlot==0 ? .78f : 1.65f;
+                    arrow.vertices=new[] {
+                        new Vector3(-.41f,.08f,z-.17f), new Vector3(0,.08f,z+.22f), new Vector3(.41f,.08f,z-.17f),
+                        new Vector3(.41f,.08f,z-.34f), new Vector3(0,.08f,z+.02f), new Vector3(-.41f,.08f,z-.34f)
+                    };
+                    arrow.triangles=new[] { 0,1,4,0,4,5,1,2,3,1,3,4 };
+                    arrow.RecalculateNormals();
+                    geometry.Add(new CombineInstance { mesh=arrow,transform=Matrix4x4.identity });
+                }
+                var shape=new Mesh { name="Plano de "+GetTrapName(_selectedSlot) };
+                shape.CombineMeshes(geometry.ToArray(),true,true);
+                _previews[_selectedSlot]=shape;
+                if (arrow) Destroy(arrow);
             }
+            _ghostBody.sharedMesh=_previews[_selectedSlot];
         }
     }
 }

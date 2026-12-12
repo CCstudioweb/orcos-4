@@ -140,6 +140,7 @@ namespace Orcos4.Gameplay
             {
                 _pathfinder = gameObject.AddComponent<SalouPortPathfinder>();
             }
+            if (!GetComponent<SalouRoutePreview>()) gameObject.AddComponent<SalouRoutePreview>();
             EnsureAnnouncerAudio();
             BindCoopManager();
             ResolveRouteFromScene();
@@ -341,7 +342,11 @@ namespace Orcos4.Gameplay
                 if (trap) { trap.gameObject.SetActive(false); Destroy(trap.gameObject); }
                 changed = true;
             }
-            if (changed) _placer.RefreshBarricadeCount();
+            if (changed)
+            {
+                _placer.RefreshBarricadeCount();
+                if (_pathfinder) _pathfinder.RefreshBarricadesAndRoutes(false);
+            }
         }
 
         private void LeaveGuestMatch()
@@ -1063,8 +1068,10 @@ namespace Orcos4.Gameplay
                 t.gameObject.SetActive(false);
                 Destroy(t.gameObject);
             }
+            bool hadTraps = _playerPlacedTraps.Count > 0;
             _playerPlacedTraps.Clear();
             _mirrors.Clear();
+            if (hadTraps && _pathfinder) _pathfinder.RefreshBarricadesAndRoutes(false);
         }
 
         private void ResolveRouteFromScene()
