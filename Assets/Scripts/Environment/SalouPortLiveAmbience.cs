@@ -145,6 +145,9 @@ namespace Orcos4.Environment
                 return;
 
             _initialized = true;
+            if (!TryGetComponent<HarbourFleet>(out var fleet))
+                fleet = gameObject.AddComponent<HarbourFleet>();
+            fleet.Install();
 
             if (animateUnanimatedFlags || animateUnanimatedBuoys)
             {
