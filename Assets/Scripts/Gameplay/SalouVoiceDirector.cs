@@ -57,16 +57,16 @@ namespace Orcos4.Gameplay
                 case Kind.Story:
                     // Never cut a person mid-sentence: wait behind story or hero lines, only barks are interrupted.
                     if (busy && _playing != Kind.Bark) { _queue.Enqueue(line); return true; }
-                    Start(line);
+                    PlayLine(line);
                     return true;
                 case Kind.Hero:
                     if (busy && _playing == Kind.Story) return false;
                     if (_queue.Count > 0) return false;
-                    Start(line);
+                    PlayLine(line);
                     return true;
                 default:
                     if (busy || _queue.Count > 0 || Time.unscaledTime < _nextBarkAt) return false;
-                    Start(line);
+                    PlayLine(line);
                     return true;
             }
         }
@@ -77,7 +77,7 @@ namespace Orcos4.Gameplay
             if (_source) _source.Stop();
         }
 
-        private void Start(Line line)
+        private void PlayLine(Line line)
         {
             _source.Stop();
             _source.clip = line.Clip;
@@ -91,7 +91,7 @@ namespace Orcos4.Gameplay
 
         private void Update()
         {
-            if (_queue.Count > 0 && _source && !_source.isPlaying) Start(_queue.Dequeue());
+            if (_queue.Count > 0 && _source && !_source.isPlaying) PlayLine(_queue.Dequeue());
         }
     }
 }

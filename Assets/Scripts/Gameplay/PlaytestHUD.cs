@@ -463,7 +463,7 @@ namespace Orcos4.Gameplay
         private readonly List<Rect> _visibleHealthBars = new List<Rect>(32);
         private readonly string[] _trapKeys = { "6", "7", "8", "9" };
         private readonly string[] _trapNames = { "Barricada", "Pinchos", "Muelle", "Alquitrán" };
-        private readonly int[] _prices = { 100, 150, 325, 125 };
+        private readonly int[] _prices = { 70, 100, 200, 80 };
         private Texture2D[] _trapIcons;
         private GUIStyle _phaseStyle, _statStyle;
 

@@ -284,6 +284,12 @@ namespace Orcos4.Gameplay
             return _currentMana + 0.001f >= amount;
         }
 
+        public void RestoreMana(float amount)
+        {
+            if (amount <= 0f) return;
+            _currentMana = Mathf.Min(maxMana, _currentMana + amount);
+        }
+
         public bool TryConsumeMana(float amount)
         {
             if (amount <= 0f) return true;

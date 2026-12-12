@@ -60,7 +60,7 @@ namespace Orcos4.Multiplayer
         private float _screenAt;
         private SalouMapIntroCinematic _intro;
         private SalouTutorialDirector _tutorial;
-        private const string BuildLabel = "v14";
+        private const string BuildLabel = "v15";
 
         // UI state
         private string _playerNameInput = "Javier";

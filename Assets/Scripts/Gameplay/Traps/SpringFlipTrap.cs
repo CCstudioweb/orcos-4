@@ -4,7 +4,7 @@ using UnityEngine;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// [8] Trampa de Muelle (325 Oro): Glowing cyan floor flip-pad (2.4x2.4m) with animated spring plate
+    /// [8] Trampa de Muelle (200 Oro): Glowing cyan floor flip-pad (2.4x2.4m) with animated spring plate
     /// that flings light/medium enemies upward & along the pad's forward arrow into the Salou Sea,
     /// while dealing 45 heavy-impact damage + horizontal stagger to Heavy Brutes & Bosses (no insta-drown!).
     /// </summary>
@@ -26,7 +26,7 @@ namespace Orcos4.Gameplay
             trapName = "Muelle";
             trapKind = TrapKind.SpringFlip;
             // Upgrade legacy prefab defaults (goldCost 200 / cooldown 3.0 or 4.2) without clobbering custom values
-            if (goldCost <= 0 || goldCost == 200) goldCost = 325;
+            if (goldCost <= 0) goldCost = 200;
             if (cooldown <= 0f || Mathf.Approximately(cooldown, 3.0f) || Mathf.Approximately(cooldown, 4.2f)) cooldown = 6.5f;
             if (heavyImpactDamage <= 0f) heavyImpactDamage = 45f;
             footprintRadius = 1.2f;

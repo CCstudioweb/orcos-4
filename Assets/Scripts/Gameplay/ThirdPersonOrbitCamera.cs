@@ -148,8 +148,23 @@ namespace Orcos4.Gameplay
             _pitch = Mathf.Clamp(_pitch - delta.y * mouseSensitivity * 1.55f, minPitch, maxPitch);
         }
 
+        /// <summary>
+        /// Phones/tablets (or the on-screen touch overlay) must never hold Pointer Lock: while the canvas owns
+        /// the lock the browser freezes clientX/Y of every touch, so the HTML joystick reads (0,0) forever.
+        /// </summary>
+        private bool TouchSession
+        {
+            get
+            {
+                if (Application.isMobilePlatform) return true;
+                if (!_touch) _touch = FindAnyObjectByType<MobileTouchControls>();
+                return _touch && _touch.IsTouchModeActive;
+            }
+        }
+
         public void SetCursorLocked(bool locked)
         {
+            if (locked && TouchSession) locked = false;
             _cursorLocked = locked;
             Cursor.lockState = locked ? CursorLockMode.Locked : CursorLockMode.None;
             Cursor.visible = !locked;
@@ -197,6 +212,9 @@ namespace Orcos4.Gameplay
                 }
                 return;
             }
+
+            // A touch session that inherited a lock (e.g. requested before the overlay reported in) gives it back.
+            if ((_cursorLocked || Cursor.lockState == CursorLockMode.Locked) && TouchSession) SetCursorLocked(false);
 
             // Sync with browser Pointer Lock state if Esc unlocked it outside Unity
             if (_cursorLocked && Cursor.lockState != CursorLockMode.Locked)

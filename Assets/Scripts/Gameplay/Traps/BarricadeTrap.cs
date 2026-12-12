@@ -3,7 +3,7 @@ using UnityEngine;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// [6] Barricada (100 Oro): Chunky wood-and-iron spiked barrier (2.4m wide, 1.5m tall, 550 HP base; 688 HP with David).
+    /// [6] Barricada (70 Oro): Chunky wood-and-iron spiked barrier (2.4m wide, 1.5m tall, 550 HP base; 688 HP with David).
     /// Funnels enemies smoothly around it into trap killboxes; enemies attack it if completely blocked!
     /// Automatically repairs to full HP between waves.
     /// </summary>
@@ -27,7 +27,7 @@ namespace Orcos4.Gameplay
         {
             trapName = "Barricada";
             trapKind = TrapKind.Barricade;
-            if (goldCost <= 0) goldCost = 100;
+            if (goldCost <= 0) goldCost = 70;
             cooldown = 0f;
             footprintRadius = 1.15f;
 

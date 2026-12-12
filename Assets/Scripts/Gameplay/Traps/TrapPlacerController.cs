@@ -86,11 +86,12 @@ namespace Orcos4.Gameplay
         {
             switch (slot)
             {
-                case 0: return 100; // Barricada
-                case 1: return 150; // Pinchos
-                case 2: return 325; // Muelle
-                case 3: return 125; // Alquitrán
-                default: return 100;
+                // Playtest v15: ~35 % cheaper so a full defence line is affordable from wave 1.
+                case 0: return 70;  // Barricada
+                case 1: return 100; // Pinchos
+                case 2: return 200; // Muelle
+                case 3: return 80;  // Alquitrán
+                default: return 70;
             }
         }
 
@@ -106,19 +107,8 @@ namespace Orcos4.Gameplay
             }
         }
 
-        public int GetTrapCost(int slot)
-        {
-            int defaultCost = GetDefaultTrapCost(slot);
-            GameObject pf = GetTrapPrefab(slot);
-            var trap = pf != null ? pf.GetComponent<TrapBase>() : null;
-            if (trap != null)
-            {
-                // Upgrade legacy serialized SpringFlip prefab cost (200 -> 325) without touching .prefab YAML
-                if (slot == 2 && trap.goldCost == 200) return defaultCost;
-                if (trap.goldCost > 0) return trap.goldCost;
-            }
-            return defaultCost;
-        }
+        /// <summary>Price table lives in code (prefab goldCost values are legacy and ignored).</summary>
+        public int GetTrapCost(int slot) => GetDefaultTrapCost(slot);
 
         public string GetTrapName(int slot)
         {
@@ -202,6 +192,7 @@ namespace Orcos4.Gameplay
             if (trap != null)
             {
                 trap.isSampleTrap = false;
+                trap.goldCost = GetTrapCost(slot); // sell refund follows the current price table
                 trap.OnPlaced();
             }
             if (waveManager != null)

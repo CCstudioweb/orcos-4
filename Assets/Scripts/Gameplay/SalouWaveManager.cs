@@ -154,6 +154,8 @@ namespace Orcos4.Gameplay
             _intro = GetComponent<SalouMapIntroCinematic>();
             if (!_intro) _intro = gameObject.AddComponent<SalouMapIntroCinematic>();
             if (!GetComponent<SalouTutorialDirector>()) gameObject.AddComponent<SalouTutorialDirector>();
+            _pickups = GetComponent<SalouPickupDirector>();
+            if (!_pickups) _pickups = gameObject.AddComponent<SalouPickupDirector>();
             _voice = SalouVoiceDirector.Resolve();
             var squadForVitals = FindAnyObjectByType<HeroSquadSwitcher>();
             if (squadForVitals && !squadForVitals.GetComponent<HeroVitals>()) squadForVitals.gameObject.AddComponent<HeroVitals>();
@@ -204,9 +206,12 @@ namespace Orcos4.Gameplay
             }
         }
 
+        private SalouPickupDirector _pickups;
+
         public void StartFreshMatch()
         {
             ClearActiveWaveEnemies();
+            if (_pickups) _pickups.Clear();
             ClearPlayerPlacedTraps();
 
             SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(_currentDifficulty);
@@ -556,6 +561,7 @@ namespace Orcos4.Gameplay
         {
             _currentWave = upcomingWave;
             _state = MatchState.Prep;
+            if (_pickups) _pickups.OnPrepPhase(upcomingWave);
             _prepCountdownActive = false;
             _prepTimer = -1f;
             _readyPlayerIds.Clear();
@@ -972,6 +978,7 @@ namespace Orcos4.Gameplay
         public void OnEnemyKilled(EnemyAgent agent, bool byWaterSplash, int goldEarned)
         {
             _totalKills++;
+            if (agent != null && _pickups) _pickups.OnEnemyKilled(agent.transform.position, agent.isBoss);
             int finalGold = goldEarned > 0
                 ? Mathf.Max(1, Mathf.RoundToInt(goldEarned * GetActiveHeroGoldBonusMultiplier()))
                 : 0;
