@@ -393,7 +393,7 @@ namespace Orcos4.Characters
             if (dt <= 0f) return;
 
             if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
-            bool lobbyOpen = _coop != null && _coop.IsLobbyOpen;
+            bool lobbyOpen = _coop != null && _coop.GameplayInputBlocked;
 
             var kb = Keyboard.current;
             Vector2 moveInput = lobbyOpen ? Vector2.zero : ReadMoveInput(kb);

@@ -89,6 +89,10 @@ namespace Orcos4.Gameplay
             if (_ringTex != null) Destroy(_ringTex);
         }
 
+        private SalouCoopLobbyUI _lobby;
+        private bool Captured => (coopManager && coopManager.GameplayInputBlocked) || (waveManager && waveManager.MatchOver);
+        private bool Building => trapPlacer && trapPlacer.IsInPlacementMode;
+
         private void ResolveRefs()
         {
             if (squadSwitcher == null) squadSwitcher = FindAnyObjectByType<HeroSquadSwitcher>();
@@ -96,6 +100,7 @@ namespace Orcos4.Gameplay
             if (waveManager == null) waveManager = FindAnyObjectByType<SalouWaveManager>();
             if (trapPlacer == null) trapPlacer = FindAnyObjectByType<TrapPlacerController>();
             if (coopManager == null) coopManager = FindAnyObjectByType<SalouCoopManager>();
+            if (!_lobby) _lobby = FindAnyObjectByType<SalouCoopLobbyUI>();
         }
 
         // =====================================================================
@@ -133,7 +138,7 @@ namespace Orcos4.Gameplay
             _webOverlayActive = true;
             ResolveRefs();
             if (orbitCamera == null || string.IsNullOrEmpty(csv)) return;
-            if (coopManager != null && coopManager.IsLobbyOpen) return;
+            if (Captured) return;
 
             string[] parts = csv.Split(',');
             if (parts.Length >= 2 &&
@@ -148,6 +153,7 @@ namespace Orcos4.Gameplay
         {
             _webOverlayActive = true;
             bool down = state == "1";
+            if (Captured) { _webAttackHeld = false; return; }
             if (down && !_webAttackHeld)
             {
                 ResolveRefs();
@@ -164,6 +170,13 @@ namespace Orcos4.Gameplay
         {
             _webOverlayActive = true;
             bool down = state == "1";
+            if (Captured) { _webSpecialHeld = false; return; }
+            if (Building)
+            {
+                if (down && !_webSpecialHeld) trapPlacer.RotateFromExternalInput();
+                _webSpecialHeld=down;
+                return;
+            }
             if (down && !_webSpecialHeld)
             {
                 _webSpecialJustPressed = true;
@@ -191,13 +204,22 @@ namespace Orcos4.Gameplay
         public void OnWebTouchAction(string cmd)
         {
             _webOverlayActive = true;
+            HandleTouchAction(cmd);
+        }
+
+        // Native buttons must not opt into the HTML overlay and hide themselves.
+        private void HandleTouchAction(string cmd)
+        {
             ResolveRefs();
-            if (string.IsNullOrEmpty(cmd)) return;
+            if (string.IsNullOrEmpty(cmd) || Captured) return;
 
             switch (cmd)
             {
+                case "sell":
+                    if (trapPlacer && trapPlacer.AimedSellTrap) trapPlacer.SellAimedTrap();
+                    break;
                 case "weapon":
-                    if (trapPlacer != null && trapPlacer.IsInPlacementMode) trapPlacer.ExitPlacementMode();
+                    if (Building) { trapPlacer.ExitPlacementMode(); break; }
                     var combat = squadSwitcher != null ? squadSwitcher.ActiveCombat : null;
                     if (combat != null) combat.SwapWeapon(1);
                     break;
@@ -226,7 +248,7 @@ namespace Orcos4.Gameplay
                     }
                     break;
                 case "lobby":
-                    if (coopManager != null) coopManager.IsLobbyOpen = !coopManager.IsLobbyOpen;
+                    if (_lobby) _lobby.SetLobbyOpen(true);
                     break;
             }
         }
@@ -246,7 +268,7 @@ namespace Orcos4.Gameplay
         {
             ResolveRefs();
 
-            bool lobbyOpen = coopManager != null && coopManager.IsLobbyOpen;
+            bool lobbyOpen = Captured;
             if (!_hasNotifiedLobbyState || lobbyOpen != _lastNotifiedLobbyOpen)
             {
                 _hasNotifiedLobbyState = true;
@@ -358,7 +380,7 @@ namespace Orcos4.Gameplay
             var combat = squadSwitcher.ActiveCombat;
             if (combat != null)
             {
-                combat.SetVirtualCombatInput(attackHeld, specialHeld, specialJustPressed);
+                combat.SetVirtualCombatInput(attackHeld && !Building, specialHeld && !Building, specialJustPressed && !Building);
             }
         }
 
@@ -366,7 +388,8 @@ namespace Orcos4.Gameplay
         {
             float scale = Mathf.Clamp(Mathf.Min(Screen.width, Screen.height) / 720f, 0.75f, 1.25f);
             radius = 70f * scale;
-            center = new Vector2(28f + radius, Screen.height - 118f - radius * 0.45f);
+            var safe=Screen.safeArea;
+            center = new Vector2(safe.xMin+24f*scale+radius, Screen.height-safe.yMin-44f*scale-radius);
             return new Rect(center.x - radius, center.y - radius, radius * 2f, radius * 2f);
         }
 
@@ -377,8 +400,8 @@ namespace Orcos4.Gameplay
             float rBig = 82f * s;
             float rMed = 64f * s;
             float pad = 18f * s;
-            float rightX = Screen.width - pad;
-            float botY = Screen.height - pad - 20f;
+            float rightX = Screen.safeArea.xMax - pad;
+            float botY = Screen.height - Screen.safeArea.yMin - pad - 12f;
 
             attackR = new Rect(rightX - rBig, botY - rBig, rBig, rBig);
             specialR = new Rect(attackR.x - rMed - 12f * s, botY - rMed - 6f * s, rMed, rMed);
@@ -430,9 +453,15 @@ namespace Orcos4.Gameplay
                 Vector2 guiPos = new Vector2(rawPos.x, Screen.height - rawPos.y);
                 bool justPressed = tc.press.wasPressedThisFrame;
 
-                if (attackR.Contains(guiPos)) { _btnAttackHeld = true; continue; }
+                if (attackR.Contains(guiPos))
+                {
+                    if (Building) { if (justPressed) trapPlacer.TryPlaceFromExternalInput(); }
+                    else _btnAttackHeld=true;
+                    continue;
+                }
                 if (specialR.Contains(guiPos))
                 {
+                    if (Building) { if (justPressed) trapPlacer.RotateFromExternalInput(); continue; }
                     _btnSpecialHeld = true;
                     if (!prevSpecial || justPressed) _btnSpecialJustPressed = true;
                     continue;
@@ -448,10 +477,14 @@ namespace Orcos4.Gameplay
                     if (justPressed) _btnDashJustPressed = true;
                     continue;
                 }
-                if (justPressed && swapR.Contains(guiPos)) { OnWebTouchAction("weapon"); continue; }
-                if (justPressed && trapR.Contains(guiPos)) { OnWebTouchAction("trap"); continue; }
-                if (justPressed && waveR.Contains(guiPos)) { OnWebTouchAction("wave"); continue; }
-                if (justPressed && lobbyR.Contains(guiPos)) { OnWebTouchAction("lobby"); continue; }
+                if (swapR.Contains(guiPos))
+                {
+                    if (justPressed) HandleTouchAction(Building && trapPlacer.AimedSellTrap ? "sell" : "weapon");
+                    continue;
+                }
+                if (trapR.Contains(guiPos)) { if (justPressed) HandleTouchAction("trap"); continue; }
+                if (waveR.Contains(guiPos)) { if (justPressed) HandleTouchAction("wave"); continue; }
+                if (lobbyR.Contains(guiPos)) { if (justPressed) HandleTouchAction("lobby"); continue; }
 
                 if (tid == _joyTouchId || (_joyTouchId == -1 && guiPos.x < Screen.width * 0.45f && guiPos.y > Screen.height * 0.30f))
                 {
@@ -493,10 +526,11 @@ namespace Orcos4.Gameplay
             if (_stylesReady) return;
             _stylesReady = true;
 
+            var font=Resources.Load<Font>("Type/BarlowCondensed-Bold");
             _btnLabelStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 13,
-                fontStyle = FontStyle.Bold,
+                font=font, fontStyle=FontStyle.Normal, padding=new RectOffset(),
                 alignment = TextAnchor.MiddleCenter
             };
             _btnLabelStyle.normal.textColor = _colWhite;
@@ -504,7 +538,7 @@ namespace Orcos4.Gameplay
             _miniLabelStyle = new GUIStyle(GUI.skin.label)
             {
                 fontSize = 11,
-                fontStyle = FontStyle.Bold,
+                font=font, fontStyle=FontStyle.Normal, padding=new RectOffset(),
                 alignment = TextAnchor.MiddleCenter
             };
             _miniLabelStyle.normal.textColor = _colWhite;
@@ -515,7 +549,7 @@ namespace Orcos4.Gameplay
             // When HTML WebGL multi-touch overlay is driving mobile controls, don't duplicate IMGUI buttons!
             if (_webOverlayActive) return;
             if (!IsTouchModeActive || _circleTex == null) return;
-            if (coopManager != null && coopManager.IsLobbyOpen) return;
+            if (Captured) return;
 
             GUI.depth = -20;
             EnsureStyles();
@@ -534,15 +568,17 @@ namespace Orcos4.Gameplay
             GetActionButtonRects(out Rect attackR, out Rect specialR, out Rect jumpR, out Rect dashR,
                                  out Rect swapR, out Rect trapR, out Rect waveR, out Rect lobbyR);
 
-            DrawRoundButton(attackR, "ATACAR", _btnAttackHeld ? _colGold : _colCoral, _colWhite);
-            DrawRoundButton(specialR, "FUEGO", _btnSpecialHeld ? _colGold : _colTurquoise, _colWhite);
+            _btnLabelStyle.fontSize=Mathf.Clamp(Mathf.RoundToInt(specialR.width*.24f),10,18);
+            _miniLabelStyle.fontSize=Mathf.Clamp(Mathf.RoundToInt(swapR.height*.46f),10,18);
+            DrawRoundButton(attackR, Building ? "PONER" : "ATACAR", _btnAttackHeld ? _colGold : _colCoral, _colWhite);
+            DrawRoundButton(specialR, Building ? "GIRAR" : "ESPECIAL", _btnSpecialHeld ? _colGold : _colTurquoise, _colWhite);
             DrawRoundButton(jumpR, "SALTAR", _btnJumpHeld ? _colWhite : _colGold, _colWhite);
-            DrawRoundButton(dashR, "DASH", _colEmerald, _colWhite);
+            DrawRoundButton(dashR, "ESQUIVA", _colEmerald, _colWhite);
 
-            DrawMiniPill(swapR, "ARMA", _colTurquoise);
-            DrawMiniPill(trapR, trapPlacer != null && trapPlacer.IsInPlacementMode ? "COMB." : "TRAMP.", _colGold);
-            DrawMiniPill(waveR, "OLEADA", _colEmerald);
-            DrawMiniPill(lobbyR, "SALA", _colCoral);
+            DrawMiniPill(swapR, Building ? (trapPlacer.AimedSellTrap ? "VENDER" : "SALIR") : "ARMA", _colTurquoise);
+            DrawMiniPill(trapR, Building ? (trapPlacer.SelectedSlot==3 ? "SALIR" : "OTRA") : "TRAMPAS", _colGold);
+            if (waveManager && waveManager.State==MatchState.Prep) DrawMiniPill(waveR, waveManager.HasLocalVotedReady ? "LISTO" : "EMPEZAR", _colEmerald);
+            DrawMiniPill(lobbyR, "MENÚ", _colCoral);
         }
 
         private void DrawRoundButton(Rect r, string label, Color bg, Color border)

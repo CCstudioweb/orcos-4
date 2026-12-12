@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using Orcos4.Characters;
 using Orcos4.Multiplayer;
 using UnityEngine;
@@ -384,7 +384,7 @@ namespace Orcos4.Gameplay
         {
             if (_locomotion != null && !_locomotion.isLocallyControlled) return;
             if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
-            if (_coop != null && _coop.IsLobbyOpen)
+            if (_coop != null && _coop.GameplayInputBlocked)
             {
                 _secondaryChannelLatchTimer = 0f;
                 _virtualPrimaryHeld = _virtualSecondaryHeld = _virtualSecondaryPressed = false;
@@ -420,7 +420,7 @@ namespace Orcos4.Gameplay
             }
 
             var kb = Keyboard.current;
-            var mouse = Mouse.current;
+            var mouse = _orbitCam && !_orbitCam.IsCursorLocked ? null : Mouse.current;
 
             // Weapon cycle via E (next), Q (previous), or Mouse Scroll (when Alt is NOT held for camera zoom)
             int swapDir = 0;

@@ -180,15 +180,25 @@ namespace Orcos4.Multiplayer
             SyncPendingInviteCode();
 
             var kb = Keyboard.current;
+            if (!coopManager.GameplayInputBlocked && kb != null && kb.oKey.wasPressedThisFrame)
+            {
+                OpenOptionsFromGame();
+                return;
+            }
             if (coopManager.IsLobbyOpen && kb != null && kb.escapeKey.wasPressedThisFrame && (_showOptions || _showRooms))
             {
-                _showOptions = _showRooms = _isTypingInTextField = false;
+                if (_showOptions) CloseOptions();
+                _showRooms = _isTypingInTextField = false;
                 _clearFocus = true;
                 return;
             }
             if (coopManager.IsLobbyOpen && kb != null && !_isTypingInTextField)
             {
-                if (!_showRooms && kb.oKey.wasPressedThisFrame) _showOptions=!_showOptions;
+                if (!_showRooms && kb.oKey.wasPressedThisFrame)
+                {
+                    if (_showOptions) CloseOptions(); else _showOptions=true;
+                    return;
+                }
                 if (!_showRooms && !_showOptions)
                 {
                     if (kb.leftArrowKey.wasPressedThisFrame) SelectHero(_heroDisplayOrder[(_heroSlot+4)%5]);
@@ -196,7 +206,7 @@ namespace Orcos4.Multiplayer
                     if (kb.enterKey.wasPressedThisFrame || kb.numpadEnterKey.wasPressedThisFrame) SetLobbyOpen(false);
                 }
             }
-            if (kb != null && kb.lKey.wasPressedThisFrame && !_isTypingInTextField)
+            if (kb != null && kb.lKey.wasPressedThisFrame && !_isTypingInTextField && !coopManager.HudCapturesInput)
             {
                 // Don't accidentally close the pre-match waiting lobby via keyboard before picking a hero/clicking start
                 bool canClose = waveManager == null || waveManager.MatchStarted;
@@ -296,13 +306,29 @@ namespace Orcos4.Multiplayer
             Type(new Rect(x,y,344,34),_pausedSolo ? "Pulsa L para continuar" : "El equipo sigue jugando",16,_colMuted,TextAnchor.MiddleCenter,0);
         }
 
+        private bool _returnToGame;
+
+        public void OpenOptionsFromGame()
+        {
+            SetLobbyOpen(true);
+            _showRooms = false;
+            _showOptions = _returnToGame = true;
+        }
+
+        private void CloseOptions()
+        {
+            _showOptions = false;
+            _clearFocus = true;
+            if (_returnToGame) SetLobbyOpen(false);
+        }
+
         public void SetLobbyOpen(bool open)
         {
             if (coopManager == null) return;
             if (!open && squadSwitcher != null && squadSwitcher.ActiveHeroIndex != _selectedHeroIndex)
                 squadSwitcher.TrySwitchToIndex(_selectedHeroIndex);
             _showRooms = open && coopManager.IsInRoom;
-            _showOptions = false;
+            _showOptions = _returnToGame = false;
             coopManager.IsLobbyOpen = open;
             _wasLobbyOpenLastFrame = open;
             _isTypingInTextField = false;
@@ -744,7 +770,7 @@ namespace Orcos4.Multiplayer
             float x=(w-width)*.5f,y=(h-410)*.5f;
             Panel(new Rect(x-22,y-18,width+44,455),_ink,18);
             Type(new Rect(x,y,width,52),"OPCIONES",42,_colSunWhite,weight:2);
-            if(MenuButton(new Rect(x+width-122,y+5,122,44),"VOLVER")) { _showOptions=false; GUI.FocusControl(null); }
+            if(MenuButton(new Rect(x+width-122,y+5,122,44),"VOLVER")) CloseOptions();
             y+=76;
             Type(new Rect(x,y,120,42),"TU NOMBRE",17,_teal);
             NameField(new Rect(x+124,y,width-124,42));

@@ -258,7 +258,7 @@ namespace Orcos4.Gameplay
                 _coop = FindAnyObjectByType<SalouCoopManager>();
                 if (_coop != null) _coop.OnRemoteTrapPlaceReceived += HandleRemoteTrapPlaced;
             }
-            if (_coop != null && _coop.IsLobbyOpen)
+            if (_coop != null && _coop.GameplayInputBlocked)
             {
                 if (_ghostRoot != null && _ghostRoot.activeSelf) _ghostRoot.SetActive(false);
                 return;
@@ -271,7 +271,7 @@ namespace Orcos4.Gameplay
             }
 
             var kb = Keyboard.current;
-            var mouse = Mouse.current;
+            var mouse = orbitCamera && !orbitCamera.IsCursorLocked ? null : Mouse.current;
             // The virtual buttons also need an updated preview on keyboard-free devices.
             if (kb == null)
             {

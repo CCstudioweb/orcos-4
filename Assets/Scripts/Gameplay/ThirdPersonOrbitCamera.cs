@@ -171,10 +171,13 @@ namespace Orcos4.Gameplay
             return bestPoint;
         }
 
+#if UNITY_WEBGL && !UNITY_EDITOR
+        private MobileTouchControls _touch;
+#endif
         private void Update()
         {
             if (_coop == null) _coop = FindAnyObjectByType<SalouCoopManager>();
-            if (_coop != null && _coop.IsLobbyOpen)
+            if (_coop != null && _coop.GameplayInputBlocked)
             {
                 if (_cursorLocked || Cursor.lockState == CursorLockMode.Locked)
                 {
@@ -195,10 +198,11 @@ namespace Orcos4.Gameplay
 
 #if UNITY_WEBGL && !UNITY_EDITOR
             // In WebGL on desktop (non-touch), lock cursor on user canvas click when lobby is closed
-            var touchCtrl = FindAnyObjectByType<MobileTouchControls>();
-            bool touchOverlay = touchCtrl != null && touchCtrl.IsTouchModeActive;
+            if (!_touch) _touch = FindAnyObjectByType<MobileTouchControls>();
+            bool touchOverlay = _touch && _touch.IsTouchModeActive;
             bool hasTouch = touchOverlay || (Touchscreen.current != null && Touchscreen.current.primaryTouch.press.isPressed);
-            if (!_cursorLocked && !hasTouch && mouse != null && mouse.leftButton.wasPressedThisFrame)
+            if (!_cursorLocked && !hasTouch && mouse != null && mouse.leftButton.wasPressedThisFrame
+                && !PlaytestHUD.OverMenuButton(mouse.position.ReadValue()))
             {
                 SetCursorLocked(true);
             }

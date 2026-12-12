@@ -90,6 +90,8 @@ namespace Orcos4.Gameplay
         private bool _matchStarted;
 
         public bool MatchStarted => _matchStarted;
+        public bool MatchOver => _state == MatchState.Victory || _state == MatchState.Defeat;
+        internal IReadOnlyList<EnemyAgent> ActiveEnemies => _activeEnemies;
         private SalouCoopManager _coop;
         private int _nextEnemyNetId = 1;
         private readonly Dictionary<int, EnemyAgent> _remoteEnemiesById = new Dictionary<int, EnemyAgent>();
@@ -239,7 +241,7 @@ namespace Orcos4.Gameplay
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
-                _hud.ShowToast("¡Partida reiniciada! Coloca trampas o pulsa [G]", new Color(0.28f, 0.92f, 1.0f));
+                if (_matchStarted) _hud.ShowToast("Partida reiniciada · Prepara la defensa", new Color(0.28f, 0.92f, 1.0f));
             }
         }
 
@@ -361,7 +363,7 @@ namespace Orcos4.Gameplay
 
         public void LaunchNextWaveNow()
         {
-            if (!_matchStarted || _state != MatchState.Prep || _localVotedReady || (_coop && _coop.IsLobbyOpen)) return;
+            if (!_matchStarted || _state != MatchState.Prep || _localVotedReady || (_coop && _coop.GameplayInputBlocked)) return;
             if (_coop != null && _coop.IsRemoteClient)
             {
                 if (!_localVotedReady)
@@ -469,7 +471,7 @@ namespace Orcos4.Gameplay
             }
 
             var kb = Keyboard.current;
-            if (!lobbyOpen && kb != null && kb.gKey.wasPressedThisFrame && _state == MatchState.Prep)
+            if ((!_coop || !_coop.GameplayInputBlocked) && kb != null && kb.gKey.wasPressedThisFrame && _state == MatchState.Prep)
             {
                 LaunchNextWaveNow();
                 return;
@@ -700,7 +702,7 @@ namespace Orcos4.Gameplay
                 if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                 if (_hud != null)
                 {
-                    _hud.ShowToast("URGAIN: ¡Zánganos! ¡Defended las birritas del Port de Salou!", new Color(1.00f, 0.84f, 0.36f), 4.5f);
+                    _hud.ShowToast("¡Zánganos! ¡Defended las birritas del puerto!", new Color(1.00f, 0.84f, 0.36f), 4.5f);
                 }
             }
         }
@@ -990,7 +992,7 @@ namespace Orcos4.Gameplay
             if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
             if (_hud != null)
             {
-                _hud.ShowToast($"¡GRIETA DEL NÀUTIC DAÑADA! (-{damage})", new Color(1.0f, 0.24f, 0.24f));
+                _hud.ShowToast($"¡FISURA DEL NÀUTIC DAÑADA! (-{damage})", new Color(1.0f, 0.24f, 0.24f));
             }
 
             if (_riftHealth <= 0)
@@ -1314,8 +1316,9 @@ namespace Orcos4.Gameplay
 
         private void HandleRemoteRestartMatch()
         {
-            if (_coop != null && _coop.IsRemoteClient) return;
-            RestartMatch();
+            if (!_coop || _coop.IsRemoteClient) return;
+            // Older clients can request a restart, but only the host can commit it.
+            if (_hud && !MatchOver) _hud.ShowToast("Un compañero quiere reiniciar la partida", Color.white);
         }
 
         private static Transform FindNamedTransform(Transform root, string targetName)

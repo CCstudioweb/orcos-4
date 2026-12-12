@@ -84,10 +84,12 @@ namespace Orcos4.Gameplay
             }
         }
 
+        private float _confirmRestartUntil = -1f;
+
         private void Update()
         {
             var coop = _coop;
-            if (coop != null && coop.IsLobbyOpen) return;
+            if (coop != null && coop.GameplayInputBlocked) { _confirmRestartUntil=-1f; return; }
 
             var kb = Keyboard.current;
             if (kb == null) return;
@@ -98,18 +100,21 @@ namespace Orcos4.Gameplay
             else if (kb.digit4Key.wasPressedThisFrame || kb.numpad4Key.wasPressedThisFrame) TrySwitchToIndex(3);
             else if (kb.digit5Key.wasPressedThisFrame || kb.numpad5Key.wasPressedThisFrame) TrySwitchToIndex(4);
 
-            if (kb.rKey.wasPressedThisFrame)
+            if (kb.rKey.wasPressedThisFrame && _wave && _wave.MatchStarted)
             {
-                if (coop != null && coop.IsRemoteClient)
+                if (coop && coop.IsRemoteClient)
                 {
-                    coop.QueueRestartMatchEvent();
+                    FindAnyObjectByType<PlaytestHUD>()?.ShowToast("El anfitrión puede reiniciar la partida", Color.white);
                     return;
                 }
-                var waveMgr = _wave;
-                if (waveMgr != null)
+                if (Time.unscaledTime > _confirmRestartUntil)
                 {
-                    waveMgr.RestartMatch();
+                    _confirmRestartUntil = Time.unscaledTime + 2f;
+                    FindAnyObjectByType<PlaytestHUD>()?.ShowToast("Pulsa R otra vez para reiniciar", new Color(1f,.84f,.36f), 2f);
+                    return;
                 }
+                _confirmRestartUntil=-1f;
+                _wave.RestartMatch();
             }
         }
 
