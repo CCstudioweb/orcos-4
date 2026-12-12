@@ -91,6 +91,19 @@ mergeInto(LibraryManager.library, {
         } catch (e) {}
     },
 
+    Orcos4_PromptText: function (titlePtr, currentPtr) {
+        var result = null;
+        try {
+            if (document.exitPointerLock && document.pointerLockElement) document.exitPointerLock();
+            result = window.prompt(UTF8ToString(titlePtr), UTF8ToString(currentPtr));
+        } catch (e) { result = null; }
+        if (result === null || result === undefined) return null;
+        var size = lengthBytesUTF8(result) + 1;
+        var buffer = _malloc(size);
+        stringToUTF8(result, buffer, size);
+        return buffer;
+    },
+
     Orcos4_SetLobbyVisible: function (isOpen) {
         try {
             if (typeof window !== "undefined" && typeof window.Orcos4SetLobbyVisible === "function") {

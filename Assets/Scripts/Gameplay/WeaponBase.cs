@@ -99,13 +99,16 @@ namespace Orcos4.Gameplay
             UpdateProceduralMotion(Time.deltaTime);
         }
 
+        /// <summary>Full-auto weapons fire too often for the hero's attack barks.</summary>
+        protected virtual bool PrimaryAttackBarks => true;
+
         public bool TryPrimaryAttack(Transform owner, Vector3 aimPoint, ThirdPersonOrbitCamera orbitCam)
         {
             if (!owner || !CanPrimary) return false;
             // Keep the cadence steady when the next frame arrives slightly late.
             float late = Mathf.Clamp(Time.time - _primaryAt, 0, Mathf.Min(Time.deltaTime, .033f));
             _primaryAt = Time.time + primaryCooldown - (Time.time - _primaryAt < .04f ? late : 0f);
-            if (Feedback) Feedback.Attack(IncludePitiAttackVoices);
+            if (Feedback && PrimaryAttackBarks) Feedback.Attack(IncludePitiAttackVoices);
             OnPrimaryAttack(owner, aimPoint, orbitCam);
             return true;
         }

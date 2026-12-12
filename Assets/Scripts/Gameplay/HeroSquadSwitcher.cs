@@ -29,11 +29,13 @@ namespace Orcos4.Gameplay
         public HeroRosterEntry[] roster = new HeroRosterEntry[5];
         public int startingHeroIndex = 0;
 
-        [Header("Shared 4-Weapon Modular Arsenal")]
+        [Header("Shared 5-Weapon Modular Arsenal")]
         public GameObject meleeWeaponPrefab;
         public GameObject magicWeaponPrefab;
         public GameObject giantCigaretteWeaponPrefab;
         public GameObject navajillaWeaponPrefab;
+        [Tooltip("Optional; falls back to Resources/Weapons/PF_Weapon_NavajillaGitana.")]
+        public GameObject assaultRifleWeaponPrefab;
 
         [Header("References")]
         public ThirdPersonOrbitCamera orbitCamera;
@@ -52,6 +54,15 @@ namespace Orcos4.Gameplay
         private SalouCoopManager _coop;
         private SalouWaveManager _wave;
         private SalouFooting _footing;
+
+        public GameObject ResolveRiflePrefab()
+        {
+            if (assaultRifleWeaponPrefab == null)
+            {
+                assaultRifleWeaponPrefab = Resources.Load<GameObject>("Weapons/PF_Weapon_NavajillaGitana");
+            }
+            return assaultRifleWeaponPrefab;
+        }
 
         private void Start()
         {
@@ -180,7 +191,7 @@ namespace Orcos4.Gameplay
 
             _activeCombat = _activeHeroObject.GetComponent<HeroCombatAndLoadout>();
             if (_activeCombat == null) _activeCombat = _activeHeroObject.AddComponent<HeroCombatAndLoadout>();
-            _activeCombat.ConfigureLoadout(meleeWeaponPrefab, magicWeaponPrefab, orbitCamera, weaponIndex, giantCigaretteWeaponPrefab, navajillaWeaponPrefab);
+            _activeCombat.ConfigureLoadout(meleeWeaponPrefab, magicWeaponPrefab, orbitCamera, weaponIndex, giantCigaretteWeaponPrefab, navajillaWeaponPrefab, ResolveRiflePrefab());
 
             if (manaFraction < 1f) _activeCombat.TryConsumeMana((1f - manaFraction) * _activeCombat.MaxMana);
             if (orbitCamera != null)

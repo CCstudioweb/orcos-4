@@ -60,7 +60,7 @@ namespace Orcos4.Multiplayer
         private float _screenAt;
         private SalouMapIntroCinematic _intro;
         private SalouTutorialDirector _tutorial;
-        private const string BuildLabel = "v15";
+        public const string BuildLabel = "v15";
 
         // UI state
         private string _playerNameInput = "Javier";
@@ -224,6 +224,12 @@ namespace Orcos4.Multiplayer
             if (coopManager.IsLobbyOpen && _showPause && !_showOptions && !_showRooms && kb != null && kb.escapeKey.wasPressedThisFrame)
             {
                 SetLobbyOpen(false);
+                return;
+            }
+            if (coopManager.IsLobbyOpen && kb != null && kb.escapeKey.wasPressedThisFrame && _showRanking)
+            {
+                _showRanking = false;
+                _clearFocus = true;
                 return;
             }
             if (coopManager.IsLobbyOpen && kb != null && kb.escapeKey.wasPressedThisFrame && (_showOptions || _showRooms))
@@ -694,8 +700,8 @@ namespace Orcos4.Multiplayer
             if (!splash) GUI.DrawTexture(new Rect(0,0,Screen.width,Screen.height),_veil);
             GUI.DrawTexture(new Rect(0,Screen.height*.72f,Screen.width,Screen.height*.28f),_fade);
             if (splash) DrawSolidRect(new Rect(0,0,Screen.width,Screen.height),new Color(.01f,.04f,.09f,.3f));
-            else if (OnTitle && !narrow && !_showRooms && !_showOptions) { }
-            else if(narrow || _showRooms || _showOptions || !ShowPreview)
+            else if (OnTitle && !narrow && !_showRooms && !_showOptions && !_showRanking) { }
+            else if(narrow || _showRooms || _showOptions || _showRanking || !ShowPreview)
                 DrawSolidRect(new Rect(0,0,Screen.width,Screen.height),new Color(.01f,.052f,.10f,narrow?.96f:.65f));
             GUI.matrix=Matrix4x4.TRS(new Vector3(safe.x,Screen.height-safe.yMax),Quaternion.identity,new Vector3(scale,scale,1));
             try
@@ -703,6 +709,7 @@ namespace Orcos4.Multiplayer
                 if (_clearFocus) { GUI.FocusControl(null); _clearFocus=false; }
                 if(_showRooms) DrawRooms(w,h,narrow);
                 else if(_showOptions) DrawSettings(w,h);
+                else if(_showRanking) DrawRanking(w,h,narrow);
                 else if(OnTitle) DrawTitle(w,h,narrow);
                 else if(_showPause && waveManager && waveManager.MatchStarted) DrawPause(w,h,narrow);
                 else DrawRoster(w,h,narrow);
@@ -879,7 +886,7 @@ namespace Orcos4.Multiplayer
 
             float width=narrow?506f:Mathf.Min(470f,w*.42f);
             float x=narrow?(w-width)*.5f:Mathf.Clamp(w*.053f,38f,130f);
-            float top=(h-(narrow?640f:600f))*.5f, yy=top;
+            float top=(h-(narrow?700f:660f))*.5f, yy=top;
             Type(new Rect(x+3,yy,width,24),"PORT DE SALOU    /    COSTA DAURADA",17,_teal);
             DrawLogo(x-3,yy+12,91,false);
             DrawSolidRect(new Rect(x+2,yy+112,50,4),_colCoral);
@@ -906,6 +913,8 @@ namespace Orcos4.Multiplayer
             if (MenuButton(new Rect(x,yy,width,50),"COOPERATIVO    ·    2 – 4 JUGADORES",size:20) && armed)
             { _showRooms=true; TriggerRefreshRooms(); }
             yy+=60;
+            if (MenuButton(new Rect(x,yy,width,50),"RANKING ONLINE",size:20) && armed) OpenRanking();
+            yy+=60;
             if (MenuButton(new Rect(x,yy,width,50),"PRESENTACIÓN DEL MAPA",size:20) && armed && _intro) _intro.Play(true);
             yy+=60;
             if (MenuButton(new Rect(x,yy,width,50),"OPCIONES",size:20) && armed) _showOptions=true;
@@ -924,6 +933,105 @@ namespace Orcos4.Multiplayer
                 Type(new Rect(cx+20,cy+98,cw-30,20),"Jefe final: Jordi Uget, Gerente del Náutico",15,_colCoral,weight:0);
             }
             Type(new Rect(w-130,h-30,104,20),BuildLabel,13,_colMuted,TextAnchor.MiddleRight,0);
+        }
+
+        // ------------------------------------------------------------------ online ranking
+
+        private bool _showRanking;
+        private int _rankingTab = -1;
+        private string _rankingNameEdit;
+        private SalouLeaderboard _leaderboard;
+
+        private void OpenRanking()
+        {
+            if (!_leaderboard) _leaderboard = FindAnyObjectByType<SalouLeaderboard>();
+            _showRanking = true;
+            _rankingNameEdit = null;
+            _clearFocus = true;
+            if (_leaderboard) _leaderboard.Fetch(_rankingTab, true);
+        }
+
+        private void DrawRanking(float w,float h,bool narrow)
+        {
+            if (!_leaderboard) _leaderboard = FindAnyObjectByType<SalouLeaderboard>();
+            float width=narrow?w-28f:Mathf.Min(860f,w-60f);
+            float x=(w-width)*.5f, y=Mathf.Max(12f,(h-620f)*.5f);
+            Type(new Rect(x,y,width-195,54),"RANKING ONLINE",44,_colSunWhite,weight:2);
+            if(MenuButton(new Rect(x+width-172,y+6,172,42),"VOLVER",size:17)) { _showRanking=false; _clearFocus=true; return; }
+            Type(new Rect(x,y+52,width,24),"La mejor partida de cada jugador. Gana quien más puntos saque defendiendo el Nàutic.",15,_colMuted,weight:0);
+            y+=90;
+            string[] tabs={"TODAS","TURISTA","TEMPORADA ALTA","AGOSTO"};
+            float tw=(width-3*8f)/4f;
+            for(int i=0;i<4;i++)
+                if(MenuButton(new Rect(x+i*(tw+8f),y,tw,40),tabs[i],false,_rankingTab==i-1,narrow?14:17) && _rankingTab!=i-1)
+                { _rankingTab=i-1; if(_leaderboard) _leaderboard.Fetch(_rankingTab); }
+            y+=54;
+            Panel(new Rect(x,y,width,384),new Color(.02f,.07f,.14f,.9f),12);
+            if(!_leaderboard) return;
+            _leaderboard.Fetch(_rankingTab);
+            var board=_leaderboard.GetBoard(_rankingTab);
+            bool all=_rankingTab<0;
+            // Columns: # | name | hero | (difficulty) | wave | kills | points
+            float cRank=x+18, cName=x+64, cHero=x+width*(narrow?.40f:.36f), cDiff=x+width*.52f;
+            float cWave=x+width*(all?.68f:.56f), cKills=x+width*(all?.77f:.70f), cPts=x+width-150;
+            float ry=y+12;
+            Color head=_teal;
+            Type(new Rect(cRank,ry,40,22),"#",14,head);
+            Type(new Rect(cName,ry,200,22),"JUGADOR",14,head);
+            if(!narrow) Type(new Rect(cHero,ry,120,22),"HÉROE",14,head);
+            if(all && !narrow) Type(new Rect(cDiff,ry,120,22),"DIFICULTAD",14,head);
+            Type(new Rect(cWave,ry,80,22),"OLEADA",14,head);
+            if(!narrow) Type(new Rect(cKills,ry,80,22),"BAJAS",14,head);
+            Type(new Rect(cPts,ry,132,22),"PUNTOS",14,head,TextAnchor.MiddleRight);
+            ry+=30;
+            var entries=board.Entries;
+            if(entries==null || entries.Length==0)
+            {
+                string msg=board.Loading?"Cargando…":!string.IsNullOrEmpty(board.Error)?board.Error:"Todavía no hay puntuaciones. ¡Juega una partida y estrena el ranking!";
+                Type(new Rect(x,ry+120,width,26),msg,17,_colMuted,TextAnchor.MiddleCenter,0);
+            }
+            else
+            {
+                string me=_leaderboard.PlayerName.ToLowerInvariant();
+                for(int i=0;i<entries.Length && i<10;i++)
+                {
+                    var e=entries[i];
+                    bool mine=me.Length>0 && e.name.ToLowerInvariant()==me;
+                    if(mine) Panel(new Rect(x+8,ry-2,width-16,31),new Color(1f,.82f,.4f,.14f),6);
+                    else if(i%2==1) Panel(new Rect(x+8,ry-2,width-16,31),new Color(1f,1f,1f,.03f),6);
+                    Color c=mine?_colGold:i==0?new Color(1f,.55f,.72f):_colSunWhite;
+                    Type(new Rect(cRank,ry,40,27),(i+1).ToString(),18,c);
+                    Type(new Rect(cName,ry,cHero-cName-8,27),e.name+(e.players>1?$"  (equipo de {e.players})":""),18,c);
+                    if(!narrow) Type(new Rect(cHero,ry,120,27),SalouLeaderboard.HeroName(e.hero),16,_colMuted,weight:0);
+                    if(all && !narrow) Type(new Rect(cDiff,ry,140,27),SalouLeaderboard.DifficultyShort(e.difficulty),16,_colMuted,weight:0);
+                    Type(new Rect(cWave,ry,80,27),e.victory?"VICTORIA":$"{e.wave} / 5",16,e.victory?_colEmerald:_colMuted,weight:e.victory?1:0);
+                    if(!narrow) Type(new Rect(cKills,ry,80,27),e.kills.ToString(),16,_colMuted,weight:0);
+                    Type(new Rect(cPts,ry,132,27),Thousands(e.score),19,c,TextAnchor.MiddleRight);
+                    ry+=34;
+                }
+            }
+            // Name used when saving a score at the end of a match.
+            float ny=y+398;
+            Type(new Rect(x,ny,140,40),"TU NOMBRE",17,_teal);
+            string current=_leaderboard.PlayerName;
+#if UNITY_WEBGL && !UNITY_EDITOR
+            if(MenuButton(new Rect(x+140,ny,Mathf.Min(320f,width-160f),40),current.Length>0?current+"   ✎":"TOCA PARA ELEGIRLO",size:17))
+                _leaderboard.PromptForName();
+#else
+            if(_rankingNameEdit==null) _rankingNameEdit=current;
+            GUI.SetNextControlName("CoopPlayerName");
+            _rankingNameEdit=GUI.TextField(new Rect(x+140,ny,Mathf.Min(320f,width-160f),40),_rankingNameEdit,18,_inputStyle);
+            if(SalouLeaderboard.Clean(_rankingNameEdit)!=current && SalouLeaderboard.Clean(_rankingNameEdit).Length>=2) _leaderboard.PlayerName=_rankingNameEdit;
+#endif
+            if(!narrow) Type(new Rect(x+480,ny,width-480,40),"Se usa al guardar la puntuación al final de cada partida.",14,_colMuted,weight:0);
+        }
+
+        private static string Thousands(int v)
+        {
+            string s=Mathf.Abs(v).ToString();
+            var sb=new System.Text.StringBuilder();
+            for(int i=0;i<s.Length;i++){ if(i>0 && (s.Length-i)%3==0) sb.Append('.'); sb.Append(s[i]); }
+            return (v<0?"-":"")+sb;
         }
 
         private void NameField(Rect rect)

@@ -35,26 +35,26 @@ namespace Orcos4.Gameplay
                     return new SalouDifficultyProfile
                     {
                         DisplayName = "TURISTA",
-                        ShortSummary = "Fácil · 25 Grieta · $750",
-                        EnemyHpMult = 0.80f,
-                        EnemySpeedMult = 0.92f,
-                        EnemyCountMult = 0.85f,
-                        StartingGold = 750,
-                        RiftHealth = 25,
-                        GoldRewardMult = 1.10f
+                        ShortSummary = "Fácil · 22 Grieta · $700",
+                        EnemyHpMult = 0.90f,
+                        EnemySpeedMult = 0.95f,
+                        EnemyCountMult = 0.95f,
+                        StartingGold = 700,
+                        RiftHealth = 22,
+                        GoldRewardMult = 1.00f
                     };
 
                 case SalouDifficulty.AgostoSalou:
                     return new SalouDifficultyProfile
                     {
                         DisplayName = "AGOSTO EN SALOU",
-                        ShortSummary = "Difícil · 12 Grieta · $450",
-                        EnemyHpMult = 1.35f,
-                        EnemySpeedMult = 1.12f,
-                        EnemyCountMult = 1.20f,
-                        StartingGold = 450,
-                        RiftHealth = 12,
-                        GoldRewardMult = 0.90f
+                        ShortSummary = "Difícil · 10 Grieta · $420",
+                        EnemyHpMult = 1.65f,
+                        EnemySpeedMult = 1.15f,
+                        EnemyCountMult = 1.50f,
+                        StartingGold = 420,
+                        RiftHealth = 10,
+                        GoldRewardMult = 0.85f
                     };
 
                 case SalouDifficulty.TemporadaAlta:
@@ -62,13 +62,13 @@ namespace Orcos4.Gameplay
                     return new SalouDifficultyProfile
                     {
                         DisplayName = "TEMPORADA ALTA",
-                        ShortSummary = "Normal · 20 Grieta · $550",
-                        EnemyHpMult = 1.00f,
-                        EnemySpeedMult = 1.00f,
-                        EnemyCountMult = 1.00f,
-                        StartingGold = 550,
-                        RiftHealth = 20,
-                        GoldRewardMult = 1.00f
+                        ShortSummary = "Normal · 18 Grieta · $500",
+                        EnemyHpMult = 1.25f,
+                        EnemySpeedMult = 1.06f,
+                        EnemyCountMult = 1.25f,
+                        StartingGold = 500,
+                        RiftHealth = 18,
+                        GoldRewardMult = 0.95f
                     };
             }
         }
@@ -78,12 +78,12 @@ namespace Orcos4.Gameplay
             switch (diff)
             {
                 case SalouDifficulty.Turista:
-                    return 1.15f;
+                    return 1.10f;
                 case SalouDifficulty.AgostoSalou:
-                    return 0.82f;
+                    return 0.72f;
                 case SalouDifficulty.TemporadaAlta:
                 default:
-                    return 1.00f;
+                    return 0.88f;
             }
         }
 

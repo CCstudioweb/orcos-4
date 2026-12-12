@@ -156,6 +156,8 @@ namespace Orcos4.Gameplay
             if (!GetComponent<SalouTutorialDirector>()) gameObject.AddComponent<SalouTutorialDirector>();
             _pickups = GetComponent<SalouPickupDirector>();
             if (!_pickups) _pickups = gameObject.AddComponent<SalouPickupDirector>();
+            _leaderboard = GetComponent<SalouLeaderboard>();
+            if (!_leaderboard) _leaderboard = gameObject.AddComponent<SalouLeaderboard>();
             _voice = SalouVoiceDirector.Resolve();
             var squadForVitals = FindAnyObjectByType<HeroSquadSwitcher>();
             if (squadForVitals && !squadForVitals.GetComponent<HeroVitals>()) squadForVitals.gameObject.AddComponent<HeroVitals>();
@@ -207,11 +209,13 @@ namespace Orcos4.Gameplay
         }
 
         private SalouPickupDirector _pickups;
+        private SalouLeaderboard _leaderboard;
 
         public void StartFreshMatch()
         {
             ClearActiveWaveEnemies();
             if (_pickups) _pickups.Clear();
+            if (_leaderboard) _leaderboard.ResetMatch();
             ClearPlayerPlacedTraps();
 
             SalouDifficultyProfile prof = SalouDifficultyRules.GetProfile(_currentDifficulty);

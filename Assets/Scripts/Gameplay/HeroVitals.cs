@@ -67,9 +67,9 @@ namespace Orcos4.Gameplay
             if (!_wave) return 1f;
             switch (_wave.CurrentDifficulty)
             {
-                case SalouDifficulty.Turista: return .7f;
-                case SalouDifficulty.AgostoSalou: return 1.3f;
-                default: return 1f;
+                case SalouDifficulty.Turista: return .8f;
+                case SalouDifficulty.AgostoSalou: return 1.5f;
+                default: return 1.15f;
             }
         }
 
@@ -181,6 +181,7 @@ namespace Orcos4.Gameplay
                 if (Time.time < s.At) continue;
                 _pending.RemoveAt(i);
                 if (!s.Enemy || s.Enemy.IsDead) continue;
+                if (s.Enemy.HeroStrikeInterrupted) continue; // hit during its wind-up: the blow never lands
                 if (loco && loco.IsDashing) continue; // dodge i-frames
                 Vector3 d = s.Enemy.transform.position - _hero.transform.position;
                 d.y = 0f;

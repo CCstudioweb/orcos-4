@@ -7,20 +7,21 @@ using UnityEngine.InputSystem;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// Equips modular 4-weapon arsenal (Runic Broadsword, Arcane Staff, Giant Cigarette, Navajilla Salou) into WeaponSocketManager,
+    /// Equips modular 4-weapon arsenal (Runic Broadsword, Arcane Staff, Giant Cigarette, Navajilla Salou, Navajilla Gitana rifle) into WeaponSocketManager,
     /// manages the hero's regenerating Mana pool for channeled RMB abilities (like Mihail's Smoke/Fire Flamethrower),
     /// handles E / Q / Mouse Scroll cycling, and drives LMB primary & RMB secondary / hold-channel attacks.
     /// </summary>
     [RequireComponent(typeof(WeaponSocketManager))]
     public class HeroCombatAndLoadout : MonoBehaviour
     {
-        private const int WeaponSlotCount = 4;
+        private const int WeaponSlotCount = 5;
 
-        [Header("Modular Loadout Prefabs (0=Melee, 1=Magic, 2=Giant Cigarette, 3=Navajilla)")]
+        [Header("Modular Loadout Prefabs (0=Melee, 1=Magic, 2=Giant Cigarette, 3=Navajilla, 4=Navajilla Gitana rifle)")]
         public GameObject meleeWeaponPrefab;
         public GameObject magicWeaponPrefab;
         public GameObject giantCigaretteWeaponPrefab;
         public GameObject navajillaWeaponPrefab;
+        public GameObject assaultRifleWeaponPrefab;
 
         [Header("Hero Mana Pool")]
         public float maxMana = 100f;
@@ -49,6 +50,8 @@ namespace Orcos4.Gameplay
         private float _channelFacingAnimTimer;
         private float _secondaryChannelLatchTimer;
         private float _noManaToastCooldown;
+        private float _rifleAimTimer;
+        private float _rifleFxReadyAt;
 
         // Cached base stats & hero passive state (zero mutable static fields!)
         private float _baseMaxMana;
@@ -305,7 +308,8 @@ namespace Orcos4.Gameplay
             ThirdPersonOrbitCamera orbitCam,
             int initialIndex = 0,
             GameObject giantCigarettePrefab = null,
-            GameObject navajillaPrefab = null)
+            GameObject navajillaPrefab = null,
+            GameObject assaultRiflePrefab = null)
         {
             meleeWeaponPrefab = meleePrefab;
             magicWeaponPrefab = magicPrefab;
@@ -316,6 +320,10 @@ namespace Orcos4.Gameplay
             if (navajillaPrefab != null)
             {
                 navajillaWeaponPrefab = navajillaPrefab;
+            }
+            if (assaultRiflePrefab != null)
+            {
+                assaultRifleWeaponPrefab = assaultRiflePrefab;
             }
             _orbitCam = orbitCam;
             ApplyHeroPassiveStats();
@@ -330,6 +338,7 @@ namespace Orcos4.Gameplay
                 1 => magicWeaponPrefab,
                 2 => giantCigaretteWeaponPrefab,
                 3 => navajillaWeaponPrefab,
+                4 => assaultRifleWeaponPrefab,
                 _ => null
             };
         }
@@ -337,7 +346,8 @@ namespace Orcos4.Gameplay
         public void EquipWeaponIndex(int index)
         {
             ClearIntent();
-            if (_locomotion != null) _locomotion.SetChannelingAnim(false);
+            _rifleAimTimer = 0f;
+            if (_locomotion != null) { _locomotion.SetChannelingAnim(false); _locomotion.SetRifleAimAnim(false); }
             if (_activeWeapon != null)
             {
                 _primaryReadyAt[_activeWeaponIndex] = Time.time + _activeWeapon.PrimaryCooldownRemaining;
@@ -442,6 +452,11 @@ namespace Orcos4.Gameplay
             if (_noManaToastCooldown > 0f) _noManaToastCooldown = Mathf.Max(0f, _noManaToastCooldown - dt);
             if (_remoteChannelFxTimer > 0f) _remoteChannelFxTimer = Mathf.Max(0f, _remoteChannelFxTimer - dt);
             if (_nachoCritToastCooldown > 0f) _nachoCritToastCooldown = Mathf.Max(0f, _nachoCritToastCooldown - dt);
+            if (_rifleAimTimer > 0f)
+            {
+                _rifleAimTimer -= dt;
+                if (_rifleAimTimer <= 0f && _locomotion != null) _locomotion.SetRifleAimAnim(false);
+            }
 
             // Smooth Mana regeneration after brief pause when not channeling
             if (_manaRegenPauseTimer > 0f)
@@ -499,6 +514,11 @@ namespace Orcos4.Gameplay
             }
 
             if (_activeWeapon == null) return;
+
+            if (_activeWeapon is AssaultRifleWeapon rifle && kb != null && kb.rKey.wasPressedThisFrame)
+            {
+                rifle.StartManualReload();
+            }
 
             bool primaryHeld = _virtualPrimaryHeld || (mouse != null && mouse.leftButton.isPressed);
             bool secondaryHeld = _virtualSecondaryHeld || (mouse != null && mouse.rightButton.isPressed);
@@ -602,7 +622,12 @@ namespace Orcos4.Gameplay
                     TryConsumeMana(primaryCost);
                     _primaryBufferedUntil = -1f;
                     FaceAimAndTriggerAnim(aimPoint);
-                    if (_coop != null && _coop.IsInRoom) _coop.QueueAttackFxEvent(_activeWeaponIndex, false, aimPoint);
+                    bool rifleBurst = _activeWeapon is AssaultRifleWeapon;
+                    if (_coop != null && _coop.IsInRoom && (!rifleBurst || Time.time >= _rifleFxReadyAt))
+                    {
+                        _rifleFxReadyAt = Time.time + 0.3f;
+                        _coop.QueueAttackFxEvent(_activeWeaponIndex, false, aimPoint);
+                    }
                 }
             }
         }
@@ -644,7 +669,13 @@ namespace Orcos4.Gameplay
                 _locomotion.RequestAimFacing(aimDir.normalized, 0.36f);
             }
 
-            if (_activeWeapon != null && _activeWeapon.category == WeaponCategory.Magic)
+            if (_activeWeapon is AssaultRifleWeapon)
+            {
+                // Full-auto: hold the extended aiming pose instead of re-triggering a cast every shot.
+                _locomotion.SetRifleAimAnim(true);
+                _rifleAimTimer = 0.45f;
+            }
+            else if (_activeWeapon != null && _activeWeapon.category == WeaponCategory.Magic)
             {
                 _locomotion.TriggerRangedAnim();
             }

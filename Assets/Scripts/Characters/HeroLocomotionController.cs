@@ -97,6 +97,10 @@ namespace Orcos4.Characters
         private int _triggerMeleeHash;
         private int _triggerAttackHash;
         private int _triggerThrustHash;
+        private int _triggerMeleeBHash;
+        private int _attackMeleeBStateHash;
+        private bool _hasMeleeBTrigger;
+        private int _secondSwingFrame = -1;
         private int _triggerRangedHash;
         private int _isChannelingHash;
         private int _attackMeleeStateHash;
@@ -112,6 +116,10 @@ namespace Orcos4.Characters
         private bool _hasThrustTrigger;
         private bool _hasRangedTrigger;
         private bool _hasChannelingParam;
+        private static readonly int IsAimingRifleHash = Animator.StringToHash("IsAimingRifle");
+        private static readonly int TriggerReloadHash = Animator.StringToHash("TriggerReload");
+        private bool _hasRifleAimParam;
+        private bool _hasReloadTrigger;
         private float _smoothedAnimSpeed;
         private int _overrideNextThrustAsMeleeFrame = -1;
         private int _overrideNextMeleeAsThrustFrame = -1;
@@ -229,6 +237,9 @@ namespace Orcos4.Characters
             _triggerMeleeHash = Animator.StringToHash("TriggerMelee");
             _triggerAttackHash = Animator.StringToHash("TriggerAttack");
             _triggerThrustHash = Animator.StringToHash("TriggerThrust");
+            _triggerMeleeBHash = Animator.StringToHash("TriggerMeleeB");
+            _attackMeleeBStateHash = Animator.StringToHash("Attack_Melee_B");
+            _hasMeleeBTrigger = false;
             _triggerRangedHash = Animator.StringToHash("TriggerRanged");
             _isChannelingHash = Animator.StringToHash("IsChanneling");
             _attackMeleeStateHash = Animator.StringToHash("Attack_Melee");
@@ -245,6 +256,8 @@ namespace Orcos4.Characters
             _hasThrustTrigger = false;
             _hasRangedTrigger = false;
             _hasChannelingParam = false;
+            _hasRifleAimParam = false;
+            _hasReloadTrigger = false;
 
             if (_animator == null || _animator.runtimeAnimatorController == null) return;
 
@@ -260,8 +273,11 @@ namespace Orcos4.Characters
                 else if (p.nameHash == _triggerMeleeHash && p.type == AnimatorControllerParameterType.Trigger) _hasMeleeTrigger = true;
                 else if (p.nameHash == _triggerAttackHash && p.type == AnimatorControllerParameterType.Trigger) _hasAttackTrigger = true;
                 else if (p.nameHash == _triggerThrustHash && p.type == AnimatorControllerParameterType.Trigger) _hasThrustTrigger = true;
+                else if (p.nameHash == _triggerMeleeBHash && p.type == AnimatorControllerParameterType.Trigger) _hasMeleeBTrigger = true;
                 else if (p.nameHash == _triggerRangedHash && p.type == AnimatorControllerParameterType.Trigger) _hasRangedTrigger = true;
                 else if (p.nameHash == _isChannelingHash && p.type == AnimatorControllerParameterType.Bool) _hasChannelingParam = true;
+                else if (p.nameHash == IsAimingRifleHash && p.type == AnimatorControllerParameterType.Bool) _hasRifleAimParam = true;
+                else if (p.nameHash == TriggerReloadHash && p.type == AnimatorControllerParameterType.Trigger) _hasReloadTrigger = true;
             }
         }
 
@@ -287,6 +303,15 @@ namespace Orcos4.Characters
         /// Signals that the immediately-following TriggerMeleeAnim() call on this same frame should play a forward
         /// cleave/thrust animation instead of a horizontal swing (used by alternating 2-hit MeleeWeapon combos).
         /// </summary>
+        /// <summary>Body animator, so weapons can land their damage on the clip's real contact frame.</summary>
+        public Animator BodyAnimator => _animator;
+
+        /// <summary>The next TriggerMeleeAnim() this frame plays the return sword swing (Attack_Melee_B).</summary>
+        public void RequestSecondSwingForCurrentFrame() => _secondSwingFrame = Time.frameCount;
+
+        /// <summary>True when the controller has the two-swing sword combo (TriggerMeleeB).</summary>
+        public bool HasSwordCombo => _hasMeleeBTrigger;
+
         public void RequestThrustForCurrentFrame()
         {
             _overrideNextMeleeAsThrustFrame = Time.frameCount;
@@ -319,6 +344,14 @@ namespace Orcos4.Characters
 
             if (_animator == null) return;
             if (_hasThrustTrigger) _animator.ResetTrigger(_triggerThrustHash);
+            if (_secondSwingFrame == Time.frameCount && _hasMeleeBTrigger)
+            {
+                _secondSwingFrame = -1;
+                if (_hasMeleeTrigger) _animator.ResetTrigger(_triggerMeleeHash);
+                _animator.SetTrigger(_triggerMeleeBHash);
+                return;
+            }
+            if (_hasMeleeBTrigger) _animator.ResetTrigger(_triggerMeleeBHash);
             if (_hasMeleeTrigger)
             {
                 if (_animator.isActiveAndEnabled && _animator.runtimeAnimatorController != null)
@@ -379,9 +412,23 @@ namespace Orcos4.Characters
             }
         }
 
-        /// <summary>Rifle reload: plays the ranged gesture on the upper-body layer (the weapon adds its own procedural mag-swap tilt).</summary>
+        /// <summary>Rifle: hold the two-handed aiming pose (falls back to the channel pose on older controllers).</summary>
+        public void SetRifleAimAnim(bool aiming)
+        {
+            if (_animator == null) return;
+            if (_hasRifleAimParam) _animator.SetBool(IsAimingRifleHash, aiming);
+            else SetChannelingAnim(aiming);
+        }
+
+        /// <summary>Rifle reload: Pistol_Reload on the upper-body layer when available, else the ranged gesture.</summary>
         public void TriggerReloadAnim()
         {
+            if (_animator != null && _hasReloadTrigger)
+            {
+                if (_hasRifleAimParam) _animator.SetBool(IsAimingRifleHash, false);
+                _animator.SetTrigger(TriggerReloadHash);
+                return;
+            }
             if (_animator == null || !_hasRangedTrigger) return;
             if (_hasMeleeTrigger) _animator.ResetTrigger(_triggerMeleeHash);
             if (_hasThrustTrigger) _animator.ResetTrigger(_triggerThrustHash);

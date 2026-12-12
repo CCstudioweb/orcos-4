@@ -5,8 +5,8 @@ using UnityEngine;
 namespace Orcos4.Gameplay
 {
     /// <summary>
-    /// 5th Swappable Weapon: "Salou AR-47" (Rifle de Asalto) — visceral AA full-auto tactical rifle!
-    /// - LMB ("Fuego Automático"): ~630 RPM (0.095s CD) hitscan rifle with dynamic spread bloom,
+    /// 5th Swappable Weapon: "Navajilla Gitana" — full-auto assault rifle with a folding-knife bayonet.
+    /// - LMB ("Ráfaga"): ~545 RPM (0.11s CD) hitscan rifle with dynamic spread bloom,
     ///   30-round magazine + tactical reload ([R] or auto on empty), headshot detection (1.65x crit +
     ///   SFX_HeadshotDink + EnemyAgent headshot reaction + gold-crimson hitmarker), muzzle PointLight flash,
     ///   golden tracer streaks, brass casing sparks, procedural kickback, and tactile camera recoil.
@@ -17,13 +17,13 @@ namespace Orcos4.Gameplay
     {
         [Header("Magazine & Tactical Reload")]
         public int magazineSize = 30;
-        public float reloadDuration = 1.15f;
+        public float reloadDuration = 1.6f;
 
         [Header("Primary: Fuego Automático")]
         public float maxRange = 85f;
-        public float bulletDamage = 16f;
+        public float bulletDamage = 8f;
         public float headshotMultiplier = 1.65f;
-        public float bulletKnockback = 2.8f;
+        public float bulletKnockback = 1.6f;
         public float baseSpreadDegrees = 0.25f;
         public float spreadBloomPerShot = 0.32f;
         public float maxSpreadDegrees = 2.6f;
@@ -66,6 +66,8 @@ namespace Orcos4.Gameplay
         private PlaytestHUD _hud;
         private HeroLocomotionController _ownerLocomotion;
 
+        protected override bool PrimaryAttackBarks => false;
+
         public int CurrentAmmo => _currentAmmo;
         public int MaxAmmo => magazineSize;
         public bool IsReloading => _isReloading;
@@ -78,18 +80,18 @@ namespace Orcos4.Gameplay
         {
             if (string.IsNullOrEmpty(weaponDisplayName) || weaponDisplayName == "Starter Weapon")
             {
-                weaponDisplayName = "Rifle de Asalto";
+                weaponDisplayName = "Navajilla Gitana";
             }
             category = WeaponCategory.Magic;
             if (string.IsNullOrEmpty(primaryAbilityName) || primaryAbilityName == "Attack")
             {
-                primaryAbilityName = "Fuego Automático";
+                primaryAbilityName = "Ráfaga";
             }
             if (string.IsNullOrEmpty(secondaryAbilityName) || secondaryAbilityName == "Special")
             {
-                secondaryAbilityName = "Granada Táctica";
+                secondaryAbilityName = "Granada";
             }
-            if (primaryCooldown <= 0f || Mathf.Approximately(primaryCooldown, 0.35f)) primaryCooldown = 0.095f;
+            if (primaryCooldown <= 0f || Mathf.Approximately(primaryCooldown, 0.35f)) primaryCooldown = 0.11f;
             if (secondaryCooldown <= 0f || Mathf.Approximately(secondaryCooldown, 2.4f)) secondaryCooldown = 4.2f;
             if (secondaryManaCost <= 0f) secondaryManaCost = 32f;
 
@@ -283,10 +285,16 @@ namespace Orcos4.Gameplay
                     float nachoMult = combat != null ? combat.ConsumeNachoThirdHitMultiplier() : 1f;
                     float finalDamage = bulletDamage * (isHeadshot ? headshotMultiplier : 1f) * nachoMult;
 
-                    Vector3 impulse = shotDir * bulletKnockback + Vector3.up * (isHeadshot ? 1.45f : 0.85f);
+                    Vector3 impulse = shotDir * bulletKnockback + Vector3.up * (isHeadshot ? 0.9f : 0.35f);
+                    if (!isHeadshot) enemyAgent?.SuppressNextStagger();
                     enemy.TakeHit(finalDamage, impulse, localAttack: true);
 
                     bool isKill = enemy.IsDead;
+                    if (isKill)
+                    {
+                        SalouHitStop.Resolve().Request(isHeadshot ? 0.05f : 0.035f);
+                        if (orbitCam != null) orbitCam.AddShake(0.12f);
+                    }
                     if (isHeadshot)
                     {
                         PlayClip(_dinkSource, _headshotDinkClip, 0.94f, Random.Range(0.99f, 1.07f));

@@ -18,6 +18,9 @@ namespace Orcos4.Gameplay
         private readonly AudioClip[] _stone = new AudioClip[3], _deck = new AudioClip[3];
         private AudioClip _swoop, _splash;
         private float _travel, _lastStep, _air, _lastLeft, _lastRight;
+        // Foot-plant detection: each sole's lowest recent height (slowly relaxing, so it adapts to the rig's ankle offset).
+        private float _minLeft = 1f, _minRight = 1f, _lastLeftStep, _lastRightStep;
+        private bool _leftDown = true, _rightDown = true;
         private Vector3 _previous;
         private bool _dodging, _preview;
         private int _sample;
@@ -130,9 +133,6 @@ namespace Orcos4.Gameplay
 
         private void MoveSound(Vector3 position, float left, float right)
         {
-            bool planted = (_lastLeft>.12f && left<=.12f) || (_lastRight>.12f && right<=.12f);
-            _lastLeft=left;
-            _lastRight=right;
             bool dash = _motor.IsDashing;
             if (dash && !_dodging) Play(_swoop,.24f);
             _dodging=dash;
@@ -140,22 +140,63 @@ namespace Orcos4.Gameplay
             {
                 _air+=Time.deltaTime;
                 _travel=0;
+                _lastLeft=left; _lastRight=right;
                 return;
             }
             var delta = position-_previous;
             delta.y=0;
             float distance = delta.magnitude;
+            float speed01 = Mathf.Clamp01(distance/Time.deltaTime/8f);
             bool landed = _air>.16f;
             _air=0;
-            if (dash || distance>1.8f || (distance<.001f && !landed)) { _travel=0; return; }
+            if (landed)
+            {
+                Step(.295f);
+                _leftDown=_rightDown=true;
+                _lastLeft=left; _lastRight=right;
+                return;
+            }
+            if (dash || distance>1.8f) { _travel=0; _lastLeft=left; _lastRight=right; return; }
+
+            if (_left && _right)
+            {
+                // A step sounds exactly when a sole reaches the ground: entering the contact band while descending.
+                float dt = Time.deltaTime;
+                _minLeft = Mathf.Min(_minLeft + .03f*dt, left);
+                _minRight = Mathf.Min(_minRight + .03f*dt, right);
+                bool moving = distance/dt > .55f;
+                bool PlantNow(float y, float last, float min, ref bool down, ref float lastFootStep)
+                {
+                    const float band = .045f, release = .085f;
+                    if (down) { if (y > min + release) down = false; return false; }
+                    if (y > min + band || y > last) return false;
+                    down = true;
+                    if (Time.time - lastFootStep < .16f) return false;
+                    lastFootStep = Time.time;
+                    return true;
+                }
+                bool l = PlantNow(left, _lastLeft, _minLeft, ref _leftDown, ref _lastLeftStep);
+                bool r = PlantNow(right, _lastRight, _minRight, ref _rightDown, ref _lastRightStep);
+                _lastLeft=left; _lastRight=right;
+                if (moving && (l || r) && Time.time-_lastStep >= .12f) Step(Mathf.Lerp(.085f,.17f,speed01));
+                return;
+            }
+
+            // Rigs without foot bones: fall back to stride distance.
+            _lastLeft=left; _lastRight=right;
+            if (distance<.001f) { _travel=0; return; }
             _travel += distance;
-            float speed = Mathf.Clamp01(distance/Time.deltaTime/8f);
-            float stride = Mathf.Lerp(.66f,1.80f,speed);
-            if (!landed && (Time.time-_lastStep < .19f || _travel < stride * (planted?.55f:1f))) return;
+            float stride = Mathf.Lerp(.66f,1.80f,speed01);
+            if (Time.time-_lastStep < .19f || _travel < stride) return;
             _travel=0;
+            Step(Mathf.Lerp(.078f,.16f,speed01));
+        }
+
+        private void Step(float gain)
+        {
             _lastStep=Time.time;
             _sample=(_sample+1)%3;
-            Play(_wood ? _deck[_sample] : _stone[_sample],landed ? .295f : Mathf.Lerp(.078f,.16f,speed));
+            Play(_wood ? _deck[_sample] : _stone[_sample],gain);
         }
     }
 }

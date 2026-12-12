@@ -180,7 +180,7 @@ namespace Orcos4.Multiplayer
                     else if (_hasTriggerAttack) _animator.SetTrigger(_triggerAttackHash);
                     else if (_hasTriggerMelee) _animator.SetTrigger(_triggerMeleeHash);
                 }
-                else if (fx.weaponIndex == 1)
+                else if (fx.weaponIndex == 1 || fx.weaponIndex == 4)
                 {
                     if (_hasTriggerRanged) _animator.SetTrigger(_triggerRangedHash);
                     else if (_hasTriggerAttack) _animator.SetTrigger(_triggerAttackHash);
@@ -197,7 +197,24 @@ namespace Orcos4.Multiplayer
                 ? aimPoint
                 : origin + forward * 2.4f;
 
-            if (fx.weaponIndex == 3)
+            if (fx.weaponIndex == 4)
+            {
+                // Navajilla Gitana rifle: muzzle flash + tracer burst, or the grenade blast
+                Color muzzleGold = new Color(1.00f, 0.90f, 0.38f, 1f);
+                Color muzzleOrange = new Color(1.00f, 0.52f, 0.12f, 1f);
+                Color turquoise = new Color(0.04f, 0.88f, 1.00f, 1f);
+                GameplayVfx.SpawnImpactBurst(origin + forward * 0.9f, muzzleGold, muzzleOrange, 5, 5.4f);
+                if (fx.isSecondary)
+                {
+                    GameplayVfx.SpawnAoERing(burstPos, 5.4f, turquoise, muzzleGold, 0.5f);
+                    GameplayVfx.SpawnFireImpactBurst(burstPos + Vector3.up * 0.45f, flameCount: 12, sparkCount: 20);
+                }
+                else
+                {
+                    GameplayVfx.SpawnImpactBurst(burstPos, muzzleGold, Color.white, 6, 6.2f);
+                }
+            }
+            else if (fx.weaponIndex == 3)
             {
                 // Navajilla Salou: razor silver thrust or golden-turquoise shockwave cone
                 Color silver = new Color(0.92f, 0.96f, 1.00f, 1f);
@@ -327,13 +344,14 @@ namespace Orcos4.Multiplayer
                 return;
             }
 
-            int clampedSlot = ((slot % 4) + 4) % 4;
+            int clampedSlot = ((slot % 5) + 5) % 5;
             GameObject prefab = clampedSlot switch
             {
                 0 => _squadSwitcher.meleeWeaponPrefab,
                 1 => _squadSwitcher.magicWeaponPrefab,
                 2 => _squadSwitcher.giantCigaretteWeaponPrefab,
                 3 => _squadSwitcher.navajillaWeaponPrefab,
+                4 => _squadSwitcher.ResolveRiflePrefab(),
                 _ => _squadSwitcher.meleeWeaponPrefab
             };
 

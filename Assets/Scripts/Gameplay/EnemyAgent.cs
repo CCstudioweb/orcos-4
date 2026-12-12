@@ -76,6 +76,7 @@ namespace Orcos4.Gameplay
         private float _hitFlashTimer;
         private float _staggerTimer;
         private float _staggerCooldown = 0.45f;
+        private bool _suppressStagger;
         private float _staggerCooldownTimer;
         private readonly RaycastHit[] _probeHits = new RaycastHit[16];
         private readonly float[] _detourAngles = { -28f, 28f, -55f, 55f, -85f, 85f };
@@ -346,7 +347,73 @@ namespace Orcos4.Gameplay
                 if (p.nameHash == _speedHash && p.type == AnimatorControllerParameterType.Float) _hasSpeedParam = true;
                 else if (p.nameHash == _triggerHitHash && p.type == AnimatorControllerParameterType.Trigger) _hasHitTrigger = true;
                 else if (p.nameHash == _triggerDeathHash && p.type == AnimatorControllerParameterType.Trigger) _hasDeathTrigger = true;
+                else if (p.nameHash == TriggerAttackHash && p.type == AnimatorControllerParameterType.Trigger) _hasAttackAnim = true;
+                else if (p.nameHash == TriggerKnockHash && p.type == AnimatorControllerParameterType.Trigger) _hasKnockAnim = true;
+                else if (p.nameHash == AttackSpeedHash && p.type == AnimatorControllerParameterType.Float) _hasAttackSpeed = true;
             }
+            if (_animator.transform != transform)
+            {
+                _visual = _animator.transform;
+                _visualBaseRotation = _visual.localRotation;
+            }
+        }
+
+        // ---- Hit reactions: knockback slide, lean-away flinch, white-hot flash ----
+        private static readonly int TriggerAttackHash = Animator.StringToHash("TriggerAttack");
+        private static readonly int TriggerKnockHash = Animator.StringToHash("TriggerKnock");
+        private static readonly int AttackSpeedHash = Animator.StringToHash("AttackSpeed");
+        private const float MeleeHookContactSeconds = .254f; // Melee_Hook peaks at 54 % of 0.47 s
+        private const float HitFlashSeconds = .15f;
+        private bool _hasAttackAnim, _hasKnockAnim, _hasAttackSpeed;
+        private Transform _visual;
+        private Quaternion _visualBaseRotation;
+        private Vector3 _knockVelocity;
+        private Vector3 _flinchAxis = Vector3.right;
+        private float _flinch;
+        private bool _heroStrikeInterrupted;
+
+        /// <summary>True when a hit staggered this enemy during its wind-up: the blow never lands.</summary>
+        public bool HeroStrikeInterrupted => _heroStrikeInterrupted;
+
+        private void React(Vector3 impulse, bool staggered)
+        {
+            Vector3 flat = new Vector3(impulse.x, 0f, impulse.z);
+            float weight = isBoss ? .08f : isHeavy ? .17f : .36f;
+            if (staggered) _knockVelocity += flat * weight;
+            if (flat.sqrMagnitude > .01f)
+            {
+                // Lean away from the blow around the horizontal axis perpendicular to it (model space).
+                Vector3 local = transform.InverseTransformDirection(flat.normalized);
+                Vector3 axis = Vector3.Cross(Vector3.up, local);
+                if (axis.sqrMagnitude > .001f) _flinchAxis = axis.normalized;
+            }
+            _flinch = Mathf.Max(_flinch, staggered ? 1f : .45f);
+            if (staggered && _heroStrikeHold > 0f && !isBoss)
+            {
+                _heroStrikeInterrupted = true;
+                _heroStrikeHold = 0f;
+            }
+        }
+
+        private void UpdateReactions(float dt)
+        {
+            if (_knockVelocity.sqrMagnitude > .0004f && !_isRagdolled && !_isDead)
+            {
+                transform.position += _knockVelocity * dt;
+                _knockVelocity *= Mathf.Exp(-9f * dt);
+            }
+            else _knockVelocity = Vector3.zero;
+            _flinch = Mathf.MoveTowards(_flinch * Mathf.Exp(-7f * dt), 0f, dt * .2f);
+            if (_hitFlashTimer > 0f) UpdateVisualTint();
+        }
+
+        private void LateUpdate()
+        {
+            if (!_visual || _isRagdolled) return;
+            float max = isBoss ? 5f : isHeavy ? 9f : 16f;
+            _visual.localRotation = _flinch > .001f
+                ? Quaternion.AngleAxis(-max * _flinch, _flinchAxis) * _visualBaseRotation
+                : _visualBaseRotation;
         }
 
         // ---- Melee against the local hero (scheduled by HeroVitals) ----
@@ -364,6 +431,14 @@ namespace Orcos4.Gameplay
             _heroStrikeTarget = heroPosition;
             _heroStrikeHoldTotal = _heroStrikeHold = HeroStrikeWindup + .32f;
             _heroStrikeCooldown = isBoss ? 1.8f : isHeavy ? 1.55f : 1.1f + UnityEngine.Random.Range(0f, .4f);
+            _heroStrikeInterrupted = false;
+            if (_animator != null && _hasAttackAnim)
+            {
+                // Real swing: the clip's contact frame meets the moment HeroVitals resolves the damage.
+                if (_hasAttackSpeed)
+                    _animator.SetFloat(AttackSpeedHash, Mathf.Clamp(MeleeHookContactSeconds / Mathf.Max(.12f, HeroStrikeWindup - .05f), .5f, 1.6f));
+                _animator.SetTrigger(TriggerAttackHash);
+            }
         }
 
         private void UpdateHeroStrike(float dt)
@@ -375,12 +450,15 @@ namespace Orcos4.Gameplay
             Quaternion face = to.sqrMagnitude > .01f ? Quaternion.LookRotation(to) : upright;
             Quaternion yaw = Quaternion.Slerp(upright, face, 1f - Mathf.Exp(-dt * 16f));
             float p = 1f - Mathf.Clamp01(_heroStrikeHold / Mathf.Max(.01f, _heroStrikeHoldTotal));
-            float lean = _heroStrikeHold > 0f ? Mathf.Sin(p * Mathf.PI) * (isHeavy ? 11f : 17f) : 0f;
+            float lean = _heroStrikeHold > 0f ? Mathf.Sin(p * Mathf.PI) * (_hasAttackAnim ? 4f : isHeavy ? 11f : 17f) : 0f;
             transform.rotation = yaw * Quaternion.Euler(lean, 0f, 0f);
             SetAnimSpeed(0f, dt);
         }
 
         /// <summary>Headshot flinch: a short stagger on non-boss enemies.</summary>
+        /// <summary>Next TakeHit flinches without the full stagger (rapid rifle body shots must not stun-lock).</summary>
+        public void SuppressNextStagger() => _suppressStagger = true;
+
         public void NotifyHeadshotReaction()
         {
             if (_isDead || _isRagdolled || isBoss) return;
@@ -501,6 +579,8 @@ namespace Orcos4.Gameplay
         public void TakeHit(float damage, Vector3 knockbackImpulse, float slowDuration = 0f, float slowMultiplier = 0.45f, bool localAttack = false)
         {
             if (_isDead) return;
+            bool lightHit = _suppressStagger;
+            _suppressStagger = false;
             PlayImpactSfx(isFire: false);
 
             if (isRemoteControlled)
@@ -511,7 +591,8 @@ namespace Orcos4.Gameplay
                 {
                     _coop.QueueEnemyHitEvent(netId, damage, knockbackImpulse, slowMultiplier, slowDuration, 0f, 0f);
                 }
-                _hitFlashTimer = 0.14f;
+                _hitFlashTimer = HitFlashSeconds;
+                React(knockbackImpulse * knockbackMultiplier, false);
                 if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                 if (_hud != null)
                 {
@@ -525,7 +606,7 @@ namespace Orcos4.Gameplay
             }
 
             _health = Mathf.Max(0f, _health - damage);
-            _hitFlashTimer = 0.15f;
+            _hitFlashTimer = HitFlashSeconds;
 
             if (slowDuration > 0f)
             {
@@ -547,7 +628,7 @@ namespace Orcos4.Gameplay
                 7,
                 5.4f);
 
-            bool canStagger = _staggerCooldownTimer <= 0f;
+            bool canStagger = _staggerCooldownTimer <= 0f && !lightHit;
             if (canStagger)
             {
                 // A short flinch must not inherit the entire duration of tar or frost.
@@ -576,15 +657,19 @@ namespace Orcos4.Gameplay
             }
             else if (!_isRagdolled && scaledImpulse.sqrMagnitude > 0.25f && canStagger)
             {
-                // Mild stagger nudge even on heavy Orc Brutes (respects _staggerCooldown)
-                Vector3 flatNudge = new Vector3(scaledImpulse.x, 0f, scaledImpulse.z) * (isBoss ? 0.018f : 0.029f);
-                transform.position += flatNudge;
-                if (_animator != null && _hasHitTrigger) _animator.SetTrigger(_triggerHitHash);
+                // Slide back from the blow (no more 30 cm teleport) and play the matching reaction.
+                React(scaledImpulse, true);
+                _staggerTimer = Mathf.Max(_staggerTimer, isBoss ? .12f : .30f);
+                bool big = !isBoss && !isHeavy && new Vector2(scaledImpulse.x, scaledImpulse.z).sqrMagnitude >= 100f;
+                if (_animator != null && big && _hasKnockAnim) _animator.SetTrigger(TriggerKnockHash);
+                else if (_animator != null && _hasHitTrigger) _animator.SetTrigger(_triggerHitHash);
             }
             else if (canStagger && _animator != null && _hasHitTrigger)
             {
+                React(scaledImpulse, false);
                 _animator.SetTrigger(_triggerHitHash);
             }
+            else React(scaledImpulse, false);
 
             UpdateVisualTint();
         }
@@ -699,6 +784,7 @@ namespace Orcos4.Gameplay
 
             if (isRemoteControlled)
             {
+                UpdateReactions(dt);
                 if (isBoss && !_isDead) UpdateBossAuraAndWarCry(dt);
                 if (_hitFlashTimer > 0f)
                 {
@@ -733,6 +819,7 @@ namespace Orcos4.Gameplay
 
             _staggerTimer = Mathf.Max(0f, _staggerTimer - dt);
             _staggerCooldownTimer = Mathf.Max(0f, _staggerCooldownTimer - dt);
+            UpdateReactions(dt);
             if (_hitFlashTimer > 0f)
             {
                 _hitFlashTimer = Mathf.Max(0f, _hitFlashTimer - dt);
@@ -979,7 +1066,7 @@ namespace Orcos4.Gameplay
 
             float speedFactor = _slowTimer > 0f ? _slowFactor : 1f;
             if (_warCryBoostTimer > 0f) speedFactor *= _warCrySpeedMultiplier;
-            if (_staggerTimer > 0f) speedFactor = Mathf.Min(speedFactor, 0.32f);
+            if (_staggerTimer > 0f) speedFactor = Mathf.Min(speedFactor, 0.12f);
             float actualSpeed = moveSpeed * speedFactor;
             float stepDist = actualSpeed * dt;
             Vector3 nextPos = pos + moveDir * stepDist;
@@ -1399,7 +1486,9 @@ namespace Orcos4.Gameplay
 
             if (_hitFlashTimer > 0f)
             {
-                tint = new Color(1.0f, 0.35f, 0.28f, 1f);
+                float f = Mathf.Clamp01(_hitFlashTimer / HitFlashSeconds);
+                tint = Color.Lerp(new Color(1.0f, 0.62f, 0.55f, 1f), new Color(2.6f, 2.45f, 2.25f, 1f), f * f);
+                emission = new Color(1f, .93f, .82f) * (1.6f * f * f);
             }
             else if (isBurningGlow)
             {
@@ -1436,7 +1525,7 @@ namespace Orcos4.Gameplay
                     r.GetPropertyBlock(_mpb);
                     _mpb.SetColor("_BaseColor", tint);
                     _mpb.SetColor("_Color", tint);
-                    if (isBurningGlow)
+                    if (isBurningGlow || _hitFlashTimer > 0f)
                     {
                         _mpb.SetColor("_EmissionColor", emission);
                     }

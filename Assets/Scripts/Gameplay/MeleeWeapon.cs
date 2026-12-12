@@ -48,7 +48,6 @@ namespace Orcos4.Gameplay
         private bool _strikeActive;
         private bool _strikeIsCleaveThrust;
         private float _strikeElapsed;
-        private float _strikeDuration;
         private bool _strikeVfxSpawned;
         private bool _strikeHitShakePlayed;
         private bool _strikeMissShakePlayed;
@@ -58,6 +57,19 @@ namespace Orcos4.Gameplay
         private bool _strikeMultiplierResolved;
         private float _strikeDamageMultiplier = 1f;
         private readonly HashSet<IDamageableEnemy> _strikeHitEnemies = new HashSet<IDamageableEnemy>();
+
+        // Contact sync: damage, whoosh and VFX land on the body clip's real contact frame (measured from the
+        // Sword_Attack / Punch_Cross hand paths), not on a fixed timer that ran ~0.2 s ahead of the swing.
+        // Sword_Regular_A peaks at 53 % of 0.43 s, Sword_Regular_B at 43 % of 0.53 s (+ ~0.04 s cross-fade).
+        private const float SlashContactNormalized = .53f, ThrustContactNormalized = .43f;
+        private const float SlashContactSeconds = .27f, ThrustContactSeconds = .27f;
+        private const float ActiveWindowSeconds = .10f;
+        private Animator _strikeAnimator;
+        private int _strikeStateHash;
+        private float _strikeContactN, _strikeMaxWait, _strikeFiredAt;
+        private bool _strikeArmed, _strikeFired, _strikeKilled;
+        private static readonly int AttackMeleeHash = Animator.StringToHash("Attack_Melee");
+        private static readonly int AttackThrustHash = Animator.StringToHash("Attack_Melee_B");
 
         // Scheduled secondary Whirlwind wind-up -> 360 spin impact window
         private bool _whirlwindActive;
@@ -146,12 +158,20 @@ namespace Orcos4.Gameplay
             float windupEnd = Mathf.Clamp(windupEndNormalized, 0.20f, 0.45f);
             float strikeEnd = Mathf.Clamp(strikeEndNormalized, windupEnd + 0.14f, 0.78f);
             float animDuration;
+            // The procedural blade flourish peaks at windupEnd: stretch it so that peak meets the body contact.
+            slashAnimDuration = SlashContactSeconds / windupEnd;
+            cleaveAnimDuration = ThrustContactSeconds / windupEnd;
+            _strikeAnimator = loco != null ? loco.BodyAnimator : null;
+            _strikeStateHash = isCleaveThrust ? AttackThrustHash : AttackMeleeHash;
+            _strikeContactN = isCleaveThrust ? ThrustContactNormalized : SlashContactNormalized;
+            _strikeMaxWait = (isCleaveThrust ? ThrustContactSeconds : SlashContactSeconds) + .14f;
+            _strikeArmed = _strikeFired = _strikeKilled = false;
 
             if (!isCleaveThrust)
             {
                 // HIT 1: Snappy Horizontal Runic Slash (Left -> Right)
                 // Hero plays TriggerMeleeAnim (Sword_Attack) automatically via HeroCombatAndLoadout.
-                animDuration = Mathf.Max(0.28f, slashAnimDuration);
+                animDuration = slashAnimDuration;
                 PlayProceduralThreePhase(
                     windupPos: new Vector3(-0.12f, -0.10f, -0.08f),
                     windupEuler: new Vector3(-26f, -46f, 28f),
@@ -169,10 +189,11 @@ namespace Orcos4.Gameplay
                 // Request Attack_Thrust on HeroLocomotionController so Hit 1 <-> Hit 2 cleanly alternate Animator states!
                 if (loco != null)
                 {
-                    loco.RequestThrustForCurrentFrame();
+                    if (loco.HasSwordCombo) loco.RequestSecondSwingForCurrentFrame();
+                    else loco.RequestThrustForCurrentFrame();
                 }
 
-                animDuration = Mathf.Max(0.30f, cleaveAnimDuration);
+                animDuration = cleaveAnimDuration;
                 PlayProceduralThreePhase(
                     windupPos: new Vector3(0.12f, -0.24f, -0.12f),
                     windupEuler: new Vector3(-16f, 26f, -20f),
@@ -188,7 +209,6 @@ namespace Orcos4.Gameplay
             _strikeActive = true;
             _strikeIsCleaveThrust = isCleaveThrust;
             _strikeElapsed = 0f;
-            _strikeDuration = animDuration;
             _strikeVfxSpawned = false;
             _strikeHitShakePlayed = false;
             _strikeMissShakePlayed = false;
@@ -200,9 +220,34 @@ namespace Orcos4.Gameplay
             _strikeHitEnemies.Clear();
         }
 
+        private bool StrikeContactReached()
+        {
+            if (_strikeElapsed >= _strikeMaxWait) return true; // never swallow a click
+            var a = _strikeAnimator;
+            if (a == null || !a.isActiveAndEnabled || a.runtimeAnimatorController == null)
+                return _strikeElapsed >= _strikeMaxWait - .14f;
+            int layer = a.layerCount > 1 ? 1 : 0;
+            AnimatorStateInfo info = a.GetCurrentAnimatorStateInfo(layer);
+            if (a.IsInTransition(layer))
+            {
+                var next = a.GetNextAnimatorStateInfo(layer);
+                if (next.shortNameHash == _strikeStateHash) info = next;
+            }
+            if (info.shortNameHash != _strikeStateHash) return false;
+            float n = info.normalizedTime;
+            // Only a swing that (re)started after this click counts: a previous swing already past contact must not fire it.
+            if (!_strikeArmed)
+            {
+                if (n >= _strikeContactN) return false;
+                _strikeArmed = true;
+            }
+            return n >= _strikeContactN;
+        }
+
         private void CancelPendingPrimaryStrike()
         {
             _strikeActive = false;
+            _strikeFired = false;
             _strikeVfxSpawned = false;
             _strikeHitShakePlayed = false;
             _strikeMissShakePlayed = false;
@@ -222,12 +267,12 @@ namespace Orcos4.Gameplay
             }
 
             _strikeElapsed += dt;
-            float t = Mathf.Clamp01(_strikeElapsed / Mathf.Max(0.10f, _strikeDuration));
-            float windupEnd = Mathf.Clamp(windupEndNormalized, 0.20f, 0.45f);
-            float strikeEnd = Mathf.Clamp(strikeEndNormalized, windupEnd + 0.14f, 0.78f);
-
-            // Wait for visual wind-up (~0.11-0.13s) before releasing slash VFX & hit sweep
-            if (t < windupEnd) return;
+            if (!_strikeFired)
+            {
+                if (!StrikeContactReached()) return;
+                _strikeFired = true;
+                _strikeFiredAt = _strikeElapsed;
+            }
 
             Vector3 origin = _strikeOwner.position + Vector3.up * 1.15f;
             Vector3 attackDir = _strikeAimDir;
@@ -259,12 +304,15 @@ namespace Orcos4.Gameplay
                 _strikeHitShakePlayed = true;
                 if (_strikeOrbitCam != null)
                 {
-                    _strikeOrbitCam.AddShake(_strikeIsCleaveThrust ? 0.30f : 0.22f);
-                    _strikeOrbitCam.AddRecoilKick(_strikeIsCleaveThrust ? 1.85f : 1.35f, _strikeIsCleaveThrust ? 2.1f : 1.5f);
+                    _strikeOrbitCam.AddShake(_strikeIsCleaveThrust ? 0.38f : 0.30f);
+                    _strikeOrbitCam.AddRecoilKick(_strikeIsCleaveThrust ? 2.2f : 1.7f, _strikeIsCleaveThrust ? 2.5f : 1.9f);
                 }
+                // The blow lands: a beat of hit-stop and a meaty thud on top of the enemy's own impact sound.
+                SalouHitStop.Resolve().Request((_strikeIsCleaveThrust ? .075f : .055f) + (_strikeKilled ? .035f : 0f) + Mathf.Min(newHits - 1, 2) * .01f);
+                if (Feedback) Feedback.Impact(_strikeIsCleaveThrust, _strikeKilled);
             }
 
-            if (t >= strikeEnd)
+            if (_strikeElapsed - _strikeFiredAt >= ActiveWindowSeconds)
             {
                 if (!_strikeHitShakePlayed && !_strikeMissShakePlayed)
                 {
@@ -361,6 +409,8 @@ namespace Orcos4.Gameplay
             if (newHits > 0 && !_whirlwindHitShakePlayed)
             {
                 _whirlwindHitShakePlayed = true;
+                SalouHitStop.Resolve().Request(.07f);
+                if (Feedback) Feedback.Impact(true, false);
                 if (_whirlwindOrbitCam != null)
                 {
                     _whirlwindOrbitCam.AddShake(0.46f);
@@ -457,6 +507,7 @@ namespace Orcos4.Gameplay
                 Vector3 pushDir = toEnemy.sqrMagnitude > 0.01f ? Vector3.Slerp(forward, toEnemy.normalized, 0.4f).normalized : forward;
                 Vector3 impulse = pushDir * knockback + Vector3.up * upwardLift;
                 enemy.TakeHit(damage * _strikeDamageMultiplier, impulse, localAttack: true);
+                if (enemy.IsDead) _strikeKilled = true;
 
                 Vector3 hitPoint = enemy.EnemyTransform.position + Vector3.up * 1.0f;
                 GameplayVfx.SpawnImpactBurst(hitPoint, new Color(0.25f, 0.92f, 1.0f), new Color(1.0f, 0.85f, 0.25f), 10, 7.5f);

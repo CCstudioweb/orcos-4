@@ -11,6 +11,9 @@ namespace Orcos4.Gameplay
         private SalouAudioSettings _settings;
         private readonly AudioClip[] _lines = new AudioClip[8];
         private AudioClip _slash, _cast, _frost, _ember, _contact, _finish;
+        private readonly AudioClip[] _impacts = new AudioClip[3];
+        private AudioSource _impact;
+        private int _lastImpact = -1;
         private int _counter, _previous = -1;
         private SalouVoiceDirector _director;
         private float _nextContact;
@@ -31,6 +34,8 @@ namespace Orcos4.Gameplay
             _settings = FindAnyObjectByType<SalouAudioSettings>();
             _swing = Emitter("Combat • Gesto");
             _feedback = Emitter("Combat • Contacto");
+            _impact = Emitter("Combat • Impacto");
+            for (int i = 0; i < 3; ++i) _impacts[i] = Resources.Load<AudioClip>($"Audio/SFX_HitImpact_{i+1}");
             for (int i = 0; i < 4; ++i)
             {
                 _lines[i] = Resources.Load<AudioClip>($"Audio/SFX_AttackStd_{i+1}");
@@ -69,6 +74,18 @@ namespace Orcos4.Gameplay
             _swing.pitch = Random.Range(.96f, 1.04f) *
                 (weapon is NavajillaWeapon ? 1.34f : !magic && special ? .81f : 1f);
             _swing.PlayOneShot(clip, Sfx * (special ? .46f : magic ? .38f : .28f));
+        }
+
+        /// <summary>Melee blow connecting: a close, dry thud (never the same sample twice in a row).</summary>
+        public void Impact(bool heavy, bool lethal)
+        {
+            int id = Random.Range(0, _impacts.Length);
+            if (id == _lastImpact) id = (id + 1) % _impacts.Length;
+            _lastImpact = id;
+            var clip = _impacts[id];
+            if (!clip) return;
+            _impact.pitch = Random.Range(.94f, 1.04f) * (heavy ? .84f : 1f) * (lethal ? .9f : 1f);
+            _impact.PlayOneShot(clip, Sfx * (heavy || lethal ? .72f : .58f));
         }
 
         public void Contact(bool lethal)

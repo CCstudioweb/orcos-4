@@ -49,6 +49,7 @@ namespace Orcos4.Gameplay
         private Texture2D _iconSwordTex;
         private Texture2D _iconStaffTex;
         private Texture2D _iconNavajillaTex;
+        private Texture2D _iconRifleTex;
         private Texture2D _iconBarricadeTex;
         private Texture2D _iconSpikesTex;
         private Texture2D _iconSpringTex;
@@ -105,6 +106,7 @@ namespace Orcos4.Gameplay
             _iconSwordTex = CreateSwordIconTexture(32);
             _iconStaffTex = CreateStaffIconTexture(32);
             _iconNavajillaTex = CreateNavajillaIconTexture(32);
+            _iconRifleTex = CreateRifleIconTexture(32);
             _iconBarricadeTex = CreateBarricadeIconTexture(32);
             _iconSpikesTex = CreateSpikesIconTexture(32);
             _iconSpringTex = CreateSpringIconTexture(32);
@@ -146,6 +148,7 @@ namespace Orcos4.Gameplay
             if (_iconSwordTex != null) Destroy(_iconSwordTex);
             if (_iconStaffTex != null) Destroy(_iconStaffTex);
             if (_iconNavajillaTex != null) Destroy(_iconNavajillaTex);
+            if (_iconRifleTex != null) Destroy(_iconRifleTex);
             if (_iconBarricadeTex != null) Destroy(_iconBarricadeTex);
             if (_iconSpikesTex != null) Destroy(_iconSpikesTex);
             if (_iconSpringTex != null) Destroy(_iconSpringTex);
@@ -285,7 +288,7 @@ namespace Orcos4.Gameplay
             if (kb==null) return;
             if (_endVisible)
             {
-                if (kb.rKey.wasPressedThisFrame) Restart();
+                if (kb.rKey.wasPressedThisFrame && !_rankTyping) Restart();
             }
             else if (kb.hKey.wasPressedThisFrame) _showControls=!_showControls;
         }
@@ -490,6 +493,9 @@ namespace Orcos4.Gameplay
         {
             if (_endVisible==value) return;
             _endVisible=value;
+            _rankNameReady=false;
+            _endShowsRanking=false;
+            _rankTyping=false;
             if (coopManager) coopManager.HudCapturesInput=value;
             bool lockPointer = !value && (!coopManager || !coopManager.IsLobbyOpen);
             if (orbitCamera) orbitCamera.SetCursorLocked(lockPointer);
@@ -948,8 +954,10 @@ namespace Orcos4.Gameplay
                 {
                     bool isCig = weapon is GiantCigaretteWeapon;
                     bool isNav = weapon is NavajillaWeapon;
-                    Color skillCol = isCig ? _colEmber : (isNav ? new Color(0.92f, 0.96f, 1.0f, 1f) : (weapon.category == WeaponCategory.Magic ? _colTurquoise : _colGold));
+                    bool isRifleSkill = weapon is AssaultRifleWeapon;
+                    Color skillCol = isCig ? _colEmber : isRifleSkill ? _colGold : (isNav ? new Color(0.92f, 0.96f, 1.0f, 1f) : (weapon.category == WeaponCategory.Magic ? _colTurquoise : _colGold));
                     string skillStr = isCig ? "Golpe   /   Mantén para soplar" : isNav ? "Estocada   /   Dame el móvil"
+                        : isRifleSkill ? (Touch ? "Ráfaga   /   Granada" : "Ráfaga   /   Granada      R  Recargar")
                         : weapon.category==WeaponCategory.Magic ? "Proyectil   /   Descarga arcana" : "Corte   /   Torbellino";
                     DrawShadowedLabel(new Rect(14f, dashRect.y - 18f, 340f, 16f), skillStr, _microBoldStyle, skillCol);
                 }
@@ -988,11 +996,13 @@ namespace Orcos4.Gameplay
             // Tile 0: Active Weapon [E]
             bool isCigarette = weapon is GiantCigaretteWeapon;
             bool isNavajilla = weapon is NavajillaWeapon;
-            bool isMagic = weapon != null && weapon.category == WeaponCategory.Magic;
-            Color wAccent = isCigarette ? _colEmber : (isNavajilla ? new Color(0.88f, 0.94f, 1.0f, 1f) : (isMagic ? _colTurquoise : _colGold));
-            Texture2D wIcon = isCigarette ? _iconCigaretteTex : (isNavajilla ? _iconNavajillaTex : (isMagic ? _iconStaffTex : _iconSwordTex));
-            string wName = isCigarette ? "Piti" : (isNavajilla ? "Navajilla" : (isMagic ? "Bastón" : "Espada"));
+            var rifle = weapon as AssaultRifleWeapon;
+            bool isMagic = weapon != null && weapon.category == WeaponCategory.Magic && rifle == null;
+            Color wAccent = rifle != null ? new Color(1.00f, 0.80f, 0.30f, 1f) : isCigarette ? _colEmber : (isNavajilla ? new Color(0.88f, 0.94f, 1.0f, 1f) : (isMagic ? _colTurquoise : _colGold));
+            Texture2D wIcon = rifle != null ? _iconRifleTex : isCigarette ? _iconCigaretteTex : (isNavajilla ? _iconNavajillaTex : (isMagic ? _iconStaffTex : _iconSwordTex));
+            string wName = rifle != null ? "Gitana" : isCigarette ? "Piti" : (isNavajilla ? "Navajilla" : (isMagic ? "Bastón" : "Espada"));
             string wFooter = weapon == null ? ""
+                : rifle != null ? (rifle.IsReloading ? "RECARGA" : $"{rifle.CurrentAmmo}/{rifle.MaxAmmo}")
                 : (weapon.IsSecondaryChanneling ? "FUEGO"
                     : (isCigarette ? "FUEGO"
                         : (isNavajilla ? (weapon.CanSecondary ? "MÓVIL" : $"{weapon.SecondaryCooldownRemaining:F1}s")
@@ -1000,7 +1010,17 @@ namespace Orcos4.Gameplay
 
             Rect wRect = new Rect(startX, y, tileW, tileH);
             DrawHotbarTile(wRect, Touch ? "" : "E", wIcon, wName, wFooter, !inTrapMode, true, wAccent);
-            if (!inTrapMode && weapon != null && !weapon.CanSecondary && weapon.SecondaryCooldownRemaining > 0)
+            if (!inTrapMode && rifle != null)
+            {
+                // Ammo / reload bar under the rifle tile
+                Rect meter = new Rect(wRect.x + 7f, wRect.yMax - 4f, wRect.width - 14f, 2f);
+                DrawRect(meter, _colNavyDeep);
+                float frac = rifle.IsReloading ? rifle.ReloadProgress : rifle.CurrentAmmo / (float)Mathf.Max(1, rifle.MaxAmmo);
+                meter.width *= frac;
+                bool low = !rifle.IsReloading && rifle.CurrentAmmo <= rifle.MaxAmmo / 5;
+                if (meter.width > 0f) DrawRect(meter, rifle.IsReloading ? _colSoftCyan : (low ? _colCoral : wAccent));
+            }
+            else if (!inTrapMode && weapon != null && !weapon.CanSecondary && weapon.SecondaryCooldownRemaining > 0)
             {
                 Rect meter = new Rect(wRect.x + 7f, wRect.yMax - 4f, wRect.width - 14f, 2f);
                 DrawRect(meter, _colNavyDeep);
@@ -1186,11 +1206,59 @@ namespace Orcos4.Gameplay
             GUI.color = prev;
         }
 
+        private SalouLeaderboard _leaderboard;
+        private string _rankName = "";
+        private bool _rankNameReady;
+        private bool _rankTyping;
+        private bool _endShowsRanking;
+
+        private static string Thousands(int v)
+        {
+            string s = Mathf.Abs(v).ToString();
+            var sb = new System.Text.StringBuilder();
+            for (int i = 0; i < s.Length; i++)
+            {
+                if (i > 0 && (s.Length - i) % 3 == 0) sb.Append('.');
+                sb.Append(s[i]);
+            }
+            return (v < 0 ? "-" : "") + sb;
+        }
+
+        private bool EndButton(Rect r, string label, bool primary, int fontSize = 20)
+        {
+            if (Event.current.type==EventType.Repaint)
+            {
+                var color=primary?_colGold:_colSoftCyan;
+                var hover=r.Contains(Event.current.mousePosition);
+                DrawRoundedPanel(r,primary ? (hover?Color.white:color) : (hover?_colNavyGlass:_colNavyDeep),color);
+                _phaseStyle.fontSize=fontSize;
+                _phaseStyle.normal.textColor=primary?_colNavyDeep:_colSunWhite;
+                GUI.Label(r,label,_phaseStyle);
+                _phaseStyle.normal.textColor=Color.white;
+            }
+            return GUI.Button(r,GUIContent.none,GUIStyle.none);
+        }
+
         private void DrawEndMatchOverlay(bool victory)
         {
             const float width=540f;
             const float height=344f;
-            Rect box=new Rect((_width-width)*.5f,(_height-height)*.5f,width,height);
+            const float rankWidth=390f;
+            const float gap=16f;
+            bool wide=_width>=width+gap+rankWidth+40f;
+            if (!_leaderboard && waveManager) _leaderboard=waveManager.GetComponent<SalouLeaderboard>();
+            if (wide) _endShowsRanking=false;
+
+            float left=wide ? (_width-(width+gap+rankWidth))*.5f : (_width-width)*.5f;
+            Rect box=new Rect(left,(_height-height)*.5f,width,height);
+            if (_endShowsRanking && !wide)
+            {
+                DrawRankingPanel(new Rect((_width-rankWidth)*.5f,box.y,rankWidth,height),victory);
+                if (EndButton(new Rect((_width-rankWidth)*.5f,box.yMax+10,rankWidth,40),"VER RESULTADO",false,17)) _endShowsRanking=false;
+                _phaseStyle.fontSize=17;
+                return;
+            }
+
             Color accent=victory?_colGold:_colCoral;
             bool guest=coopManager && coopManager.IsRemoteClient;
             bool room=coopManager && coopManager.IsInRoom;
@@ -1218,23 +1286,109 @@ namespace Orcos4.Gameplay
                 Stat(360,waveManager.RiftHealth,"FISURA");
                 Row(227,guest?"El anfitrión puede iniciar otra partida.":Touch?"": "R   /   Jugar otra vez",14,_statStyle,_colGold);
             }
-            bool Button(Rect r, string label, bool primary)
-            {
-                if (Event.current.type==EventType.Repaint)
-                {
-                    var color=primary?_colGold:_colSoftCyan;
-                    var hover=r.Contains(Event.current.mousePosition);
-                    DrawRoundedPanel(r,primary ? (hover?Color.white:color) : (hover?_colNavyGlass:_colNavyDeep),color);
-                    _phaseStyle.fontSize=20;
-                    _phaseStyle.normal.textColor=primary?_colNavyDeep:_colSunWhite;
-                    GUI.Label(r,label,_phaseStyle);
-                    _phaseStyle.normal.textColor=Color.white;
-                }
-                return GUI.Button(r,GUIContent.none,GUIStyle.none);
-            }
-            if (!guest && Button(new Rect(box.x+26,box.yMax-73,235,48),"JUGAR OTRA VEZ", true)) Restart();
-            if (Button(new Rect(box.x+(guest?152:279),box.yMax-73,235,48),room?"SALIR DE LA SALA":"VOLVER AL MENÚ",false)) Menu();
+            if (!guest && EndButton(new Rect(box.x+26,box.yMax-73,235,48),"JUGAR OTRA VEZ", true)) Restart();
+            if (EndButton(new Rect(box.x+(guest?152:279),box.yMax-73,235,48),room?"SALIR DE LA SALA":"VOLVER AL MENÚ",false)) Menu();
+            if (wide) DrawRankingPanel(new Rect(box.xMax+gap,box.y,rankWidth,height),victory);
+            else if (_leaderboard && EndButton(new Rect(box.x,box.yMax+10,width,40),"RANKING ONLINE  ·  "+Thousands(_leaderboard.CurrentScore)+" PUNTOS",false,17)) _endShowsRanking=true;
             _phaseStyle.fontSize=17;
+        }
+
+        private void DrawRankingPanel(Rect p, bool victory)
+        {
+            _rankTyping=false;
+            if (!_leaderboard) return;
+            int difficulty=(int)waveManager.CurrentDifficulty;
+            _leaderboard.Fetch(difficulty);
+            var board=_leaderboard.GetBoard(difficulty);
+            var result=_leaderboard.LastResult;
+            if (!_rankNameReady) { _rankName=_leaderboard.SuggestedName; _rankNameReady=true; }
+            bool repaint=Event.current.type==EventType.Repaint;
+            Color pink=new Color(1f,.48f,.68f);
+
+            if (repaint)
+            {
+                DrawRoundedPanel(p,_colNavyDeep,_colTurquoise);
+                DrawRect(new Rect(p.x+22,p.y+1,p.width-44,4),_colTurquoise);
+                _phaseStyle.fontSize=16;
+                DrawShadowedLabel(new Rect(p.x,p.y+14,p.width,24),"RANKING ONLINE   /   "+SalouDifficultyRules.GetProfile(waveManager.CurrentDifficulty).DisplayName,_phaseStyle,_colSoftCyan);
+                _phaseStyle.fontSize=40;
+                DrawShadowedLabel(new Rect(p.x,p.y+38,p.width,48),Thousands(result!=null?result.score:_leaderboard.CurrentScore),_phaseStyle,_colGold);
+                _phaseStyle.fontSize=13;
+                DrawShadowedLabel(new Rect(p.x,p.y+84,p.width,18),"PUNTOS   ·   "+SalouLeaderboard.FormatTime(_leaderboard.MatchSeconds)+" DE PARTIDA",_phaseStyle,_colSoftCyan);
+            }
+
+            float y=p.y+110;
+            if (_leaderboard.Submitted && result!=null)
+            {
+                if (repaint)
+                {
+                    _phaseStyle.fontSize=22;
+                    DrawShadowedLabel(new Rect(p.x,y,p.width,28),$"PUESTO #{result.rank} DE {result.players}",_phaseStyle,_colSunWhite);
+                    _phaseStyle.fontSize=14;
+                    DrawShadowedLabel(new Rect(p.x,y+27,p.width,20),result.newBest?"¡Nuevo récord personal!":"Tu récord: "+Thousands(result.personalBest),_phaseStyle,result.newBest?_colEmerald:_colSoftCyan);
+                }
+            }
+            else
+            {
+                Rect nameRect=new Rect(p.x+20,y+2,p.width-40-126,40);
+                Rect saveRect=new Rect(nameRect.xMax+8,y+2,118,40);
+#if UNITY_WEBGL && !UNITY_EDITOR
+                if (EndButton(nameRect,_rankName.Length>0?_rankName+"   ✎":"Toca para poner tu nombre",false,17))
+                {
+                    string typed=_leaderboard.PromptForName();
+                    if (!string.IsNullOrEmpty(typed)) _rankName=typed;
+                }
+#else
+                if (repaint) DrawRoundedPanel(nameRect,_colNavyGlass,_colSoftCyan);
+                GUI.SetNextControlName("RankName");
+                var field=new GUIStyle(_phaseStyle){fontSize=18,alignment=TextAnchor.MiddleCenter};
+                field.normal.textColor=_colSunWhite;
+                _rankName=GUI.TextField(new Rect(nameRect.x+8,nameRect.y+4,nameRect.width-16,nameRect.height-8),_rankName,18,field);
+                _rankTyping=GUI.GetNameOfFocusedControl()=="RankName";
+                if (_rankTyping && Event.current.type==EventType.KeyDown && (Event.current.keyCode==KeyCode.Return || Event.current.keyCode==KeyCode.KeypadEnter))
+                    _leaderboard.Submit(_rankName);
+#endif
+                if (_leaderboard.Submitting)
+                {
+                    if (repaint) { _phaseStyle.fontSize=16; DrawRoundedPanel(saveRect,_colNavyGlass,_colGold); DrawShadowedLabel(saveRect,"…",_phaseStyle,_colGold); }
+                }
+                else if (EndButton(saveRect,"GUARDAR",true,19)) _leaderboard.Submit(_rankName);
+                if (repaint && !string.IsNullOrEmpty(_leaderboard.LastError))
+                {
+                    _phaseStyle.fontSize=13;
+                    DrawShadowedLabel(new Rect(p.x,y+44,p.width,18),_leaderboard.LastError,_phaseStyle,_colCoral);
+                }
+            }
+
+            if (!repaint) return;
+            y=p.y+178;
+            DrawRect(new Rect(p.x+20,y-6,p.width-40,1),new Color(1f,1f,1f,.12f));
+            var entries=board.Entries;
+            if (entries==null || entries.Length==0)
+            {
+                _phaseStyle.fontSize=15;
+                string msg=board.Loading?"Cargando ranking…":!string.IsNullOrEmpty(board.Error)?board.Error:"Todavía no hay nadie. ¡Estrénalo!";
+                DrawShadowedLabel(new Rect(p.x,y+40,p.width,24),msg,_phaseStyle,_colSoftCyan);
+                return;
+            }
+            string me=SalouLeaderboard.Clean(_leaderboard.Submitted?_leaderboard.PlayerName:_rankName).ToLowerInvariant();
+            var left=new GUIStyle(_phaseStyle){alignment=TextAnchor.MiddleLeft,fontSize=16};
+            var right=new GUIStyle(_phaseStyle){alignment=TextAnchor.MiddleRight,fontSize=16};
+            int rows=Mathf.Min(5,entries.Length);
+            for (int i=0;i<rows;i++)
+            {
+                var e=entries[i];
+                float ry=y+i*31;
+                bool mine=!string.IsNullOrEmpty(me) && e.name.ToLowerInvariant()==me;
+                if (mine) DrawRect(new Rect(p.x+14,ry,p.width-28,28),new Color(1f,.82f,.4f,.14f));
+                Color c=mine?_colGold:i==0?pink:_colSunWhite;
+                DrawShadowedLabel(new Rect(p.x+22,ry,34,28),"#"+e.rank,left,c);
+                DrawShadowedLabel(new Rect(p.x+62,ry,170,28),e.name,left,c);
+                left.fontSize=13;
+                DrawShadowedLabel(new Rect(p.x+200,ry,90,28),SalouLeaderboard.HeroName(e.hero)+(e.players>1?"  +"+(e.players-1):""),left,_colSoftCyan);
+                left.fontSize=16;
+                DrawShadowedLabel(new Rect(p.x+250,ry,p.width-272,28),Thousands(e.score),right,c);
+            }
         }
 
         private void DrawReticle()
@@ -1749,6 +1903,28 @@ namespace Orcos4.Gameplay
             PaintSeg(px, s, s * 0.50f, s * 0.52f, s * 0.84f, s * 0.86f, s * 0.022f, glint);
             PaintDisc(px, s, s * 0.87f, s * 0.87f, s * 0.045f, glint);
 
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateRifleIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            // Assault rifle on a diagonal: wooden stock (bottom-left), dark receiver, gold banana magazine,
+            // steel barrel and the folding-knife bayonet glinting at the top-right.
+            Color wood = new Color(0.62f, 0.34f, 0.16f, 1f);
+            Color gun = new Color(0.22f, 0.25f, 0.30f, 1f);
+            Color gold = new Color(1.00f, 0.80f, 0.26f, 1f);
+            Color steel = new Color(0.84f, 0.91f, 0.98f, 1f);
+            PaintSeg(px, s, s * 0.08f, s * 0.22f, s * 0.30f, s * 0.38f, s * 0.085f, wood);
+            PaintSeg(px, s, s * 0.30f, s * 0.38f, s * 0.58f, s * 0.58f, s * 0.08f, gun);
+            PaintSeg(px, s, s * 0.44f, s * 0.44f, s * 0.52f, s * 0.20f, s * 0.055f, gold);
+            PaintSeg(px, s, s * 0.34f, s * 0.36f, s * 0.36f, s * 0.22f, s * 0.045f, wood);
+            PaintSeg(px, s, s * 0.56f, s * 0.58f, s * 0.70f, s * 0.68f, s * 0.07f, wood);
+            PaintSeg(px, s, s * 0.66f, s * 0.68f, s * 0.86f, s * 0.82f, s * 0.035f, steel);
+            PaintSeg(px, s, s * 0.70f, s * 0.62f, s * 0.92f, s * 0.76f, s * 0.03f, new Color(1f, 1f, 1f, 1f));
+            PaintDisc(px, s, s * 0.86f, s * 0.82f, s * 0.04f, gold);
             tex.SetPixels(px);
             tex.Apply();
             return tex;
