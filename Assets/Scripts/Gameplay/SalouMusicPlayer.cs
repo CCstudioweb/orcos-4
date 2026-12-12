@@ -34,6 +34,7 @@ namespace Orcos4.Gameplay
         private AudioSource _battleSource;
         private SalouCoopManager _coop;
         private PlaytestHUD _hud;
+        private SalouAudioSettings _audioSettings;
 
         private bool _isMuted;
         private bool _hasUnlockedAutoplay;
@@ -54,6 +55,7 @@ namespace Orcos4.Gameplay
         {
             _coop = FindAnyObjectByType<SalouCoopManager>();
             _hud = FindAnyObjectByType<PlaytestHUD>();
+            _audioSettings = FindAnyObjectByType<SalouAudioSettings>();
             UpdateTrackPlayback(10f);
         }
 
@@ -175,9 +177,11 @@ namespace Orcos4.Gameplay
             if (_battleSource != null && soundtrackClip != null && _battleSource.clip != soundtrackClip)
                 _battleSource.clip = soundtrackClip;
 
+            if (_audioSettings == null) _audioSettings = FindAnyObjectByType<SalouAudioSettings>();
             bool lobbyOpen = _coop != null && _coop.IsLobbyOpen;
-            float menuTarget = (!_isMuted && lobbyOpen && menuMusicClip != null) ? Mathf.Clamp01(menuVolume) : 0f;
-            float battleTarget = (!_isMuted && !lobbyOpen && soundtrackClip != null) ? Mathf.Clamp01(volume) : 0f;
+            float configuredMusic = _audioSettings != null ? _audioSettings.EffectiveMusicVolume : Mathf.Clamp01(menuVolume);
+            float menuTarget = (!_isMuted && lobbyOpen && menuMusicClip != null) ? configuredMusic : 0f;
+            float battleTarget = (!_isMuted && !lobbyOpen && soundtrackClip != null) ? configuredMusic : 0f;
 
             if (_menuSource != null && _menuSource.clip != null)
             {

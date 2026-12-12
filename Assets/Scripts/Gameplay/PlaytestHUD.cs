@@ -22,6 +22,8 @@ namespace Orcos4.Gameplay
         public SalouWaveManager waveManager;
         public TrapPlacerController trapPlacer;
         public SalouCoopManager coopManager;
+        public SalouCoopLobbyUI coopLobbyUI;
+        public SalouAudioSettings audioSettings;
 
         // Animated 3D hero portraits (loaded from Assets/Resources/Portraits/)
         private readonly Texture2D[] _portraitsOpen = new Texture2D[5];
@@ -29,16 +31,18 @@ namespace Orcos4.Gameplay
         private float _blinkCycleTimer = 2.6f;
         private float _blinkClosedRemaining;
 
-        // Jet Ski Tours Salou & Cambrils + OMD3 Palette (instance readonly -> zero mutable statics!)
+        // Jet Ski Tours Salou & Cambrils + OMD3 Palette (Propuesta 1: Costa Dorada Arcade — zero mutable statics!)
         private readonly Color _colTurquoise = new Color(0.00f, 0.71f, 0.85f, 1f);
+        private readonly Color _colCyanPrice = new Color(0.28f, 0.79f, 0.89f, 1f);
         private readonly Color _colRiftBlue = new Color(0.18f, 0.66f, 1.00f, 1f);
         private readonly Color _colCoral = new Color(0.93f, 0.29f, 0.23f, 1f);
-        private readonly Color _colEmber = new Color(1.00f, 0.44f, 0.12f, 1f);
-        private readonly Color _colNavyGlass = new Color(0.04f, 0.12f, 0.21f, 0.80f);
-        private readonly Color _colNavyDeep = new Color(0.02f, 0.08f, 0.15f, 0.90f);
-        private readonly Color _colGold = new Color(1.00f, 0.84f, 0.36f, 1f);
+        private readonly Color _colEmber = new Color(1.00f, 0.48f, 0.20f, 1f);
+        private readonly Color _colNavyGlass = new Color(0.02f, 0.08f, 0.14f, 0.85f);
+        private readonly Color _colNavyDeep = new Color(0.02f, 0.07f, 0.13f, 0.94f);
+        private readonly Color _colGold = new Color(1.00f, 0.82f, 0.40f, 1f);
         private readonly Color _colEmerald = new Color(0.20f, 0.88f, 0.50f, 1f);
         private readonly Color _colSunWhite = new Color(0.98f, 0.99f, 1.00f, 1f);
+        private readonly Color _colSoftCyan = new Color(0.65f, 0.85f, 0.94f, 1f);
 
         // Procedural UI Textures (all created in Awake, destroyed in OnDestroy)
         private Texture2D _whiteTex;
@@ -49,6 +53,15 @@ namespace Orcos4.Gameplay
         private Texture2D _riftOrbTex;
         private Texture2D _chevronFillTex;
         private Texture2D _chevronFrameTex;
+
+        // Crisp procedural 32x32 hotbar icons (Propuesta 1)
+        private Texture2D _iconCigaretteTex;
+        private Texture2D _iconSwordTex;
+        private Texture2D _iconStaffTex;
+        private Texture2D _iconBarricadeTex;
+        private Texture2D _iconSpikesTex;
+        private Texture2D _iconSpringTex;
+        private Texture2D _iconTarTex;
 
         private GUIStyle _cardBoxStyle;
         private GUIStyle _borderBoxStyle;
@@ -70,7 +83,8 @@ namespace Orcos4.Gameplay
         private GUIStyle _bannerBigStyle;
         private bool _stylesReady;
 
-        private bool _showControls = true;
+        private bool _showControls;
+        private bool _showAudioOptions;
         private int _practiceSplashes;
         private int _practiceKOs;
         private float _hitMarkerTimer;
@@ -96,6 +110,14 @@ namespace Orcos4.Gameplay
             _riftOrbTex = CreateRiftVortexOrbTexture(96);
             _chevronFillTex = CreateChevronBarTexture(192, 26, false);
             _chevronFrameTex = CreateChevronBarTexture(192, 26, true);
+
+            _iconCigaretteTex = CreateCigaretteIconTexture(32);
+            _iconSwordTex = CreateSwordIconTexture(32);
+            _iconStaffTex = CreateStaffIconTexture(32);
+            _iconBarricadeTex = CreateBarricadeIconTexture(32);
+            _iconSpikesTex = CreateSpikesIconTexture(32);
+            _iconSpringTex = CreateSpringIconTexture(32);
+            _iconTarTex = CreateTarIconTexture(32);
         }
 
         private void Start()
@@ -105,6 +127,8 @@ namespace Orcos4.Gameplay
             if (waveManager == null) waveManager = FindAnyObjectByType<SalouWaveManager>();
             if (trapPlacer == null) trapPlacer = FindAnyObjectByType<TrapPlacerController>();
             if (coopManager == null) coopManager = FindAnyObjectByType<SalouCoopManager>();
+            if (coopLobbyUI == null) coopLobbyUI = FindAnyObjectByType<SalouCoopLobbyUI>();
+            if (audioSettings == null) audioSettings = FindAnyObjectByType<SalouAudioSettings>();
 
             for (int i = 0; i < 5; i++)
             {
@@ -112,11 +136,8 @@ namespace Orcos4.Gameplay
                 _portraitsBlink[i] = Resources.Load<Texture2D>($"Portraits/Portrait_{i}_Blink");
             }
 
-            // Auto-hide large production controls reference on compact/mobile viewports
-            if (Screen.width < 960 || Application.isMobilePlatform)
-            {
-                _showControls = false;
-            }
+            // Propuesta 1: Clean arcade HUD with controls hidden by default (toggle anytime via [H] or top-right button)
+            _showControls = false;
 
             RefreshEnemies();
         }
@@ -131,6 +152,13 @@ namespace Orcos4.Gameplay
             if (_riftOrbTex != null) Destroy(_riftOrbTex);
             if (_chevronFillTex != null) Destroy(_chevronFillTex);
             if (_chevronFrameTex != null) Destroy(_chevronFrameTex);
+            if (_iconCigaretteTex != null) Destroy(_iconCigaretteTex);
+            if (_iconSwordTex != null) Destroy(_iconSwordTex);
+            if (_iconStaffTex != null) Destroy(_iconStaffTex);
+            if (_iconBarricadeTex != null) Destroy(_iconBarricadeTex);
+            if (_iconSpikesTex != null) Destroy(_iconSpikesTex);
+            if (_iconSpringTex != null) Destroy(_iconSpringTex);
+            if (_iconTarTex != null) Destroy(_iconTarTex);
         }
 
         private struct DamagePopup
@@ -246,9 +274,24 @@ namespace Orcos4.Gameplay
             }
 
             var kb = Keyboard.current;
-            if (kb != null && kb.hKey.wasPressedThisFrame)
+            if (kb != null && (coopManager == null || !coopManager.IsLobbyOpen))
             {
-                _showControls = !_showControls;
+                if (kb.hKey.wasPressedThisFrame)
+                {
+                    _showControls = !_showControls;
+                }
+                if (kb.oKey.wasPressedThisFrame)
+                {
+                    ToggleAudioOptions(!_showAudioOptions);
+                }
+                else if (_showAudioOptions && kb.escapeKey.wasPressedThisFrame)
+                {
+                    ToggleAudioOptions(false);
+                }
+            }
+            else if (_showAudioOptions && coopManager != null && coopManager.IsLobbyOpen)
+            {
+                _showAudioOptions = false;
             }
 
             _enemyRefreshTimer -= dt;
@@ -406,9 +449,23 @@ namespace Orcos4.Gameplay
             };
         }
 
+        private void ToggleAudioOptions(bool open)
+        {
+            _showAudioOptions = open;
+            if (orbitCamera == null && Camera.main != null) orbitCamera = Camera.main.GetComponent<ThirdPersonOrbitCamera>();
+            if (orbitCamera != null)
+            {
+                orbitCamera.SetCursorLocked(!open);
+            }
+            else
+            {
+                Cursor.lockState = open ? CursorLockMode.None : CursorLockMode.Locked;
+                Cursor.visible = open;
+            }
+        }
+
         private void OnGUI()
         {
-            if (Event.current.type != EventType.Repaint) return;
             if (coopManager == null) coopManager = FindAnyObjectByType<SalouCoopManager>();
             // Never draw in-game HUD behind or over the Co-Op Lobby modal!
             if (coopManager != null && coopManager.IsLobbyOpen) return;
@@ -416,28 +473,34 @@ namespace Orcos4.Gameplay
             GUI.depth = 0;
             EnsureStyles();
 
-            DrawEnemyHealthBars();
-            DrawClosestEnemyIndicator();
-            DrawCrosshair();
-
-            // Exact Orcs Must Die! 3 spatial architecture:
-            DrawTopLeftPortraitAndControls();   // 1. Portrait + Chevron HP/Mana + Production Controls List
-            DrawTopCenterRiftOrb();             // 2. Iconic Glowing Blue Rift Orb + Prep Banner
-            DrawTopRightWaveCounter();          // 3. Open Arcade "OLEADAS 1/5" + Enemies
-            DrawBottomLeftGoldAndSkills();      // 4. Big Gold Coin Counter + Dash + Active Skills
-            DrawBottomCenterOMD3Hotbar();       // 5. Open Floating Square Loadout Tiles + $Cost below
-
-            DrawSellPrompt();
-            DrawToast();
-
-            if (waveManager != null && (waveManager.State == MatchState.Victory || waveManager.State == MatchState.Defeat))
+            // World-space & decorative Propuesta 1 (Costa Dorada Arcade) elements only on Repaint for max FPS
+            if (Event.current.type == EventType.Repaint)
             {
-                DrawEndMatchOverlay(waveManager.State == MatchState.Victory);
+                DrawEnemyHealthBars();
+                DrawClosestEnemyIndicator();
+                if (!_showAudioOptions) DrawCrosshair();
+
+                DrawTopLeftPortraitAndControls();   // 1. Medallion + Chevron HP/Mana + Co-Op Friend Pills + [H] Card
+                DrawTopCenterRiftOrb();             // 2. Glowing Blue Rift Orb + GRIETA NÀUTIC + Prep Banner
+                DrawTopRightWaveBox();              // 3. Framed Gold-Bordered Wave Box (OLEADA / ENEMIGOS + 2/5)
+                DrawBottomLeftGoldAndSkills();      // 4. Framed Gold Coin Pill + Compact Dash
+                DrawBottomCenterOMD3Hotbar();       // 5. Floating Square Loadout Tiles w/ Procedural Icons & Prices
+
+                DrawSellPrompt();
+                DrawToast();
+
+                if (waveManager != null && (waveManager.State == MatchState.Victory || waveManager.State == MatchState.Defeat))
+                {
+                    DrawEndMatchOverlay(waveManager.State == MatchState.Victory);
+                }
             }
+
+            // Interactive Propuesta 1 Top-Right Quick Pills (Audio [O], SALA [L], [H]) + Audio Popover
+            DrawTopRightQuickBarAndAudioPopover();
         }
 
         // =====================================================================
-        //  1. TOP-LEFT: OMD3 HERO MEDALLION + CHEVRON HP/MANA + CONTROLS [H]
+        //  1. TOP-LEFT: PROPUESTA 1 MEDALLION + CHEVRON HP/MANA + CO-OP PILLS
         // =====================================================================
 
         private void DrawTopLeftPortraitAndControls()
@@ -447,6 +510,7 @@ namespace Orcos4.Gameplay
             var weapon = combat != null ? combat.ActiveWeapon : null;
 
             string heroName = loco != null ? loco.heroName : "Héroe";
+            string shortHeroName = GetFirstNameUpper(heroName);
             string initials = GetHeroInitials(heroName);
             int heroIdx = squadSwitcher != null ? squadSwitcher.ActiveHeroIndex : 0;
 
@@ -455,15 +519,16 @@ namespace Orcos4.Gameplay
                 new Color(0.18f, 0.52f, 0.85f, 1f), // Javier
                 new Color(0.18f, 0.62f, 0.34f, 1f), // David
                 new Color(0.76f, 0.44f, 0.16f, 1f), // Nacho
-                new Color(0.86f, 0.24f, 0.16f, 1f), // Mihail (Crimson Winston energy!)
+                new Color(0.86f, 0.24f, 0.16f, 1f), // Mihail
                 new Color(0.92f, 0.48f, 0.10f, 1f), // Vadillo
             };
             Color aura = heroAuras[Mathf.Clamp(heroIdx, 0, heroAuras.Length - 1)];
 
-            // Circular Hero Medallion (74x74 at top-left, exact OMD3 placement with live animated 3D hero portrait!)
-            Rect medallion = new Rect(12f, 10f, 74f, 74f);
+            // Circular Hero Medallion (68x68, Coastal Gold border + Electric Turquoise outer halo -> exact Propuesta 1!)
+            Rect medallion = new Rect(14f, 12f, 68f, 68f);
+            DrawCircleRing(new Rect(medallion.x - 2f, medallion.y - 2f, medallion.width + 4f, medallion.height + 4f), _colTurquoise);
             DrawCircle(medallion, _colNavyDeep);
-            DrawCircle(new Rect(medallion.x + 4f, medallion.y + 4f, medallion.width - 8f, medallion.height - 8f), aura * 0.85f);
+            DrawCircle(new Rect(medallion.x + 3f, medallion.y + 3f, medallion.width - 6f, medallion.height - 6f), aura * 0.78f);
 
             int clampedIdx = Mathf.Clamp(heroIdx, 0, 4);
             Texture2D portraitTex = (_blinkClosedRemaining > 0f && _portraitsBlink[clampedIdx] != null)
@@ -472,10 +537,9 @@ namespace Orcos4.Gameplay
 
             if (portraitTex != null)
             {
-                // Subtle alive breathing scale & idle head bob inside the circular portrait frame
                 float breathe = Mathf.Sin(Time.time * 2.5f);
-                float pad = 4.5f - breathe * 0.65f;
-                float bobY = breathe * 1.1f;
+                float pad = 4.0f - breathe * 0.55f;
+                float bobY = breathe * 1.0f;
                 Rect pRect = new Rect(medallion.x + pad, medallion.y + pad + bobY, medallion.width - pad * 2f, medallion.height - pad * 2f);
                 Color prevC = GUI.color;
                 GUI.color = Color.white;
@@ -487,59 +551,82 @@ namespace Orcos4.Gameplay
                 DrawShadowedLabel(new Rect(medallion.x, medallion.y + 12f, medallion.width, 32f), initials, _portraitInitialsStyle, _colSunWhite);
             }
 
-            DrawCircleRing(medallion, _colSunWhite);
-            DrawCircleRing(new Rect(medallion.x + 2f, medallion.y + 2f, medallion.width - 4f, medallion.height - 4f), _colTurquoise);
-
-            // Compact height pill cleanly pinned to bottom rim of portrait (never covers face!)
-            string heightTxt = loco != null ? $"{loco.realHeightMeters:F2}m" : "";
-            if (!string.IsNullOrEmpty(heightTxt))
-            {
-                Rect hPill = new Rect(medallion.x + 13f, medallion.yMax - 14f, medallion.width - 26f, 15f);
-                DrawRoundedPanel(hPill, _colNavyDeep, _colGold);
-                DrawShadowedLabel(hPill, heightTxt, _microCenterStyle, _colGold);
-            }
+            DrawCircleRing(medallion, _colGold);
 
             // Pointed Chevron HP Bar (Coral-Red, top) & Mana Bar (Electric Turquoise, below) extending right from portrait!
-            float barX = medallion.xMax - 6f;
-            float maxBarW = Mathf.Clamp(Screen.width * 0.24f, 156f, 206f);
-            Rect hpRect = new Rect(barX, 16f, maxBarW, 22f);
-            DrawChevronBar(hpRect, 1.0f, _colCoral, heroName.ToUpperInvariant());
+            float barX = medallion.xMax - 4f;
+            float maxBarW = Mathf.Clamp(Screen.width * 0.20f, 152f, 198f);
+            Rect hpRect = new Rect(barX, 20f, maxBarW, 21f);
+            DrawChevronBar(hpRect, 1.0f, _colCoral, $"{shortHeroName} · 100%");
 
             float manaFrac = combat != null ? combat.ManaNormalized : 1f;
             int curMana = combat != null ? Mathf.RoundToInt(combat.CurrentMana) : 100;
             int maxMana = combat != null ? Mathf.RoundToInt(combat.MaxMana) : 100;
             bool blowing = weapon != null && weapon.IsSecondaryChanneling;
-            Rect manaRect = new Rect(barX, 42f, maxBarW - 22f, 20f);
+            Rect manaRect = new Rect(barX, 45f, maxBarW - 22f, 19f);
             Color manaCol = blowing ? new Color(0.28f, 0.94f, 1.0f, 1f) : _colTurquoise;
-            DrawChevronBar(manaRect, manaFrac, manaCol, blowing ? $"MANÁ {curMana} (HUMO)" : $"MANÁ {curMana}/{maxMana}");
+            DrawChevronBar(manaRect, manaFrac, manaCol, blowing ? $"MANÁ {curMana} · HUMO" : $"MANÁ {curMana}/{maxMana}");
 
-            // Score / Splashes readout right underneath the bars (exact OMD3 "SCORE: 5,332" spot!)
-            int kills = (waveManager != null ? waveManager.TotalKills : 0) + _practiceKOs;
-            int splashes = (waveManager != null ? waveManager.HarborSplashes : 0) + _practiceSplashes;
-            DrawShadowedLabel(new Rect(barX + 8f, 65f, 218f, 18f), $"BAJAS: {kills}  ·  AL MAR: {splashes}", _smallBoldStyle, _colGold);
-
-            // Compact 1-5 Hero Switcher Pills neatly aligned at y = 90px
-            string[] shortNames = { "1:Jav", "2:Dav", "3:Nac", "4:Mih", "5:Vad" };
-            float pillW = 48f;
-            for (int i = 0; i < 5; i++)
+            // Co-Op Connected Friends Pills directly below the medallion (exact Propuesta 1 `.p1-party`!)
+            float nextY = 86f;
+            bool drewCoopFriends = false;
+            if (coopManager != null && coopManager.IsInRoom && coopManager.RoomPlayers != null && coopManager.RoomPlayers.Count > 1)
             {
-                bool active = (heroIdx == i);
-                Rect r = new Rect(14f + i * (pillW + 4f), 90f, pillW, 19f);
-                Color bg = active ? (i == 3 ? _colCoral : _colTurquoise) : _colNavyGlass;
-                DrawRoundedPanel(r, bg, active ? _colSunWhite : new Color(0.18f, 0.44f, 0.60f, 0.65f));
-                DrawShadowedLabel(r, shortNames[i], _microCenterStyle, _colSunWhite);
+                float px = 14f;
+                for (int i = 0; i < coopManager.RoomPlayers.Count; i++)
+                {
+                    CoopPlayerState p = coopManager.RoomPlayers[i];
+                    if (p == null || p.playerId == coopManager.PlayerId) continue;
+
+                    string mateName = string.IsNullOrWhiteSpace(p.name) ? $"Jug.{p.slotIndex + 1}" : p.name.Trim();
+                    if (mateName.Length > 10) mateName = mateName.Substring(0, 10);
+                    float pillW = Mathf.Clamp(34f + mateName.Length * 7.2f, 76f, 114f);
+                    if (px + pillW > Screen.width * 0.42f) break;
+
+                    Rect matePill = new Rect(px, nextY, pillW, 26f);
+                    DrawRoundedPanel(matePill, _colNavyGlass, new Color(_colTurquoise.r, _colTurquoise.g, _colTurquoise.b, 0.72f));
+
+                    Rect miniAva = new Rect(matePill.x + 3f, matePill.y + 3f, 20f, 20f);
+                    DrawCircle(miniAva, _colNavyDeep);
+                    int mHero = Mathf.Clamp(p.heroIndex, 0, 4);
+                    Texture2D mTex = _portraitsOpen[mHero];
+                    if (mTex != null)
+                    {
+                        Color prev = GUI.color;
+                        GUI.color = Color.white;
+                        GUI.DrawTexture(new Rect(miniAva.x + 1f, miniAva.y + 1f, miniAva.width - 2f, miniAva.height - 2f), mTex, ScaleMode.ScaleToFit, true);
+                        GUI.color = prev;
+                    }
+                    DrawCircleRing(miniAva, _colGold);
+
+                    DrawShadowedLabel(new Rect(miniAva.xMax + 5f, matePill.y + 4f, matePill.width - 28f, 18f), mateName, _microBoldStyle, _colSunWhite);
+                    px += pillW + 6f;
+                    drewCoopFriends = true;
+                }
+                if (drewCoopFriends) nextY += 31f;
             }
 
-            // Production Controls Reference List right below the portrait block (y = 116px, toggle with [H])!
+            // Compact Kills / Splashes badge cleanly tucked underneath (never clutters viewport!)
+            int kills = (waveManager != null ? waveManager.TotalKills : 0) + _practiceKOs;
+            int splashes = (waveManager != null ? waveManager.HarborSplashes : 0) + _practiceSplashes;
+            if (kills > 0 || splashes > 0)
+            {
+                Rect scorePill = new Rect(14f, nextY, 168f, 20f);
+                DrawRoundedPanel(scorePill, new Color(0.02f, 0.08f, 0.14f, 0.72f), new Color(_colGold.r, _colGold.g, _colGold.b, 0.50f));
+                DrawShadowedLabel(scorePill, $"BAJAS: {kills}  ·  AL MAR: {splashes}", _microCenterStyle, _colGold);
+                nextY += 25f;
+            }
+
+            // Optional Production Controls Reference Card (HIDDEN by default in Propuesta 1; toggle anytime via [H]!)
             if (_showControls)
             {
-                Rect panel = new Rect(14f, 116f, 268f, 204f);
+                Rect panel = new Rect(14f, nextY + 2f, 266f, 204f);
                 DrawRoundedPanel(panel, _colNavyGlass, _colTurquoise);
                 DrawRect(new Rect(panel.x + 10f, panel.y + 1f, 84f, 3f), _colCoral);
                 DrawRect(new Rect(panel.x + 94f, panel.y + 1f, panel.width - 104f, 3f), _colTurquoise);
 
                 DrawShadowedLabel(new Rect(panel.x + 10f, panel.y + 6f, 96f, 18f), "ORCOS 4", _brandBoldStyle, _colCoral);
-                DrawShadowedLabel(new Rect(panel.x + 116f, panel.y + 6f, 142f, 18f), "CONTROLES [H]", _brandBoldStyle, _colTurquoise);
+                DrawShadowedLabel(new Rect(panel.x + 114f, panel.y + 6f, 144f, 18f), "CONTROLES [H]", _brandBoldStyle, _colTurquoise);
 
                 string lines =
                     "WASD: Mover   |   Espacio: Saltar\n" +
@@ -550,14 +637,14 @@ namespace Orcos4.Gameplay
                     "1 - 5: Cambiar Héroe (4=Mihail)\n" +
                     "6-9 / B: Trampas   |   V: Rotar 90°\n" +
                     "X: Vender trampa (75% Oro)\n" +
-                    "G: Oleada   |   L: Sala Co-Op\n" +
+                    "G: Oleada   |   L: Sala   |   O: Audio\n" +
                     "Tab: Ratón   |   M: Panel Táctil";
                 DrawShadowedLabel(new Rect(panel.x + 10f, panel.y + 26f, panel.width - 18f, panel.height - 32f), lines, _bodyStyle, new Color(0.92f, 0.97f, 1.0f));
             }
         }
 
         // =====================================================================
-        //  2. TOP-CENTER: ICONIC OMD3 GLOWING BLUE RIFT ORB + PREP PROMPT
+        //  2. TOP-CENTER: ICONIC PROPUESTA 1 GLOWING BLUE RIFT ORB + PREP PROMPT
         // =====================================================================
 
         private void DrawTopCenterRiftOrb()
@@ -566,63 +653,211 @@ namespace Orcos4.Gameplay
             int maxRift = waveManager != null ? waveManager.MaxRiftHealth : 20;
             float frac = maxRift > 0 ? Mathf.Clamp01(riftHp / (float)maxRift) : 0f;
 
-            float orbSize = 72f;
+            float orbSize = 66f;
             Rect orbRect = new Rect((Screen.width - orbSize) * 0.5f, 8f, orbSize, orbSize);
 
-            // Subtle breathing glow on the blue Rift vortex orb (shifts coral-tinted when Rift is critical!)
             float pulse = 0.92f + Mathf.Sin(Time.time * 3.6f) * 0.08f;
             Color orbTint = frac > 0.35f ? _colRiftBlue : Color.Lerp(_colCoral, _colRiftBlue, 0.35f);
             Color prev = GUI.color;
             GUI.color = new Color(orbTint.r, orbTint.g, orbTint.b, pulse);
             if (_riftOrbTex != null) GUI.DrawTexture(orbRect, _riftOrbTex);
             GUI.color = prev;
+            DrawCircleRing(new Rect(orbRect.x + 4f, orbRect.y + 4f, orbRect.width - 8f, orbRect.height - 8f), new Color(0.88f, 0.97f, 1.0f, 0.92f));
 
-            // Huge bold white Rift HP number right inside the glowing blue orb (exact OMD3 "14" orb!)
-            DrawShadowedLabel(new Rect(orbRect.x, orbRect.y + 12f, orbRect.width, 40f), riftHp.ToString(), _bigOrbNumberStyle, _colSunWhite);
-            DrawShadowedLabel(new Rect(orbRect.x - 24f, orbRect.yMax - 8f, orbRect.width + 48f, 16f), "GRIETA NÀUTIC", _microCenterStyle, new Color(0.76f, 0.95f, 1.0f));
+            DrawShadowedLabel(new Rect(orbRect.x, orbRect.y + 11f, orbRect.width, 40f), riftHp.ToString(), _bigOrbNumberStyle, _colSunWhite);
+            DrawShadowedLabel(new Rect(orbRect.x - 28f, orbRect.yMax - 4f, orbRect.width + 56f, 16f), "GRIETA NÀUTIC", _microCenterStyle, new Color(0.84f, 0.96f, 1.0f));
 
-            // Pulsing Prep Prompt neatly below the Rift orb during Prep Phase (clamped for narrow/mobile viewports!)
             if (waveManager != null && waveManager.State == MatchState.Prep)
             {
                 int wave = waveManager.CurrentWave;
-                float prepPulse = 0.82f + Mathf.Sin(Time.time * 5.0f) * 0.16f;
-                float prepW = Mathf.Min(432f, Screen.width - 28f);
-                Rect prep = new Rect((Screen.width - prepW) * 0.5f, orbRect.yMax + 12f, prepW, 28f);
-                DrawRoundedPanel(prep, new Color(0.06f, 0.38f, 0.24f, 0.90f * prepPulse), _colEmerald);
-                string prepTxt = prepW < 340f
-                    ? $"PREP ({Mathf.CeilToInt(waveManager.PrepTimeRemaining)}s) — [G] Oleada {wave}"
-                    : $"PREPARACIÓN ({Mathf.CeilToInt(waveManager.PrepTimeRemaining)}s) — Pulsa [G] para lanzar Oleada {wave}";
+                bool countdownActive = waveManager.IsPrepCountdownActive;
+                int teamSize = waveManager.ActiveTeamSize;
+                int readyCount = waveManager.ReadyPlayersCount;
+                float prepLeft = waveManager.PrepTimeRemaining;
+                bool fastCountdown = countdownActive && (prepLeft <= 3.5f || readyCount >= teamSize);
+
+                float prepPulse = 0.86f + Mathf.Sin(Time.time * (fastCountdown ? 8.0f : 4.5f)) * 0.12f;
+                float prepW = Mathf.Min(450f, Screen.width - 28f);
+                Rect prep = new Rect((Screen.width - prepW) * 0.5f, orbRect.yMax + 15f, prepW, 28f);
+
+                Color bgCol;
+                Color borderCol;
+                string prepTxt;
+                if (!countdownActive)
+                {
+                    bgCol = new Color(0.04f, 0.30f, 0.24f, 0.92f * prepPulse);
+                    borderCol = _colEmerald;
+                    prepTxt = prepW < 360f
+                        ? $"OLEADA {wave} LISTA — Pulsa [G] para Comenzar"
+                        : $"FASE DE PREPARACIÓN — Pulsa [G] para Comenzar Oleada {wave}";
+                }
+                else if (fastCountdown)
+                {
+                    bgCol = new Color(0.54f, 0.16f, 0.08f, 0.94f * prepPulse);
+                    borderCol = _colEmber;
+                    prepTxt = $"¡OLEADA {wave} COMIENZA EN {Mathf.CeilToInt(prepLeft)}s!";
+                }
+                else
+                {
+                    bgCol = new Color(0.36f, 0.24f, 0.04f, 0.92f * prepPulse);
+                    borderCol = _colGold;
+                    string readyHint = waveManager.HasLocalVotedReady
+                        ? $"Listos {readyCount}/{teamSize} — Esperando equipo"
+                        : $"Listos {readyCount}/{teamSize} — [G] para 3s";
+                    prepTxt = $"OLEADA {wave} EN {Mathf.CeilToInt(prepLeft)}s  ·  {readyHint}";
+                }
+
+                DrawRoundedPanel(prep, bgCol, borderCol);
                 DrawShadowedLabel(prep, prepTxt, _smallCenterStyle, _colSunWhite);
             }
         }
 
         // =====================================================================
-        //  3. TOP-RIGHT: ICONIC OMD3 OPEN "OLEADAS 1/5" + ENEMIES COUNTER
+        //  3. TOP-RIGHT: PROPUESTA 1 GOLD-FRAMED WAVE BOX + AUDIO/SALA QUICK BAR
         // =====================================================================
 
-        private void DrawTopRightWaveCounter()
+        private void DrawTopRightWaveBox()
         {
             int wave = waveManager != null ? waveManager.CurrentWave : 1;
             int maxWaves = waveManager != null ? waveManager.TotalWaves : 5;
             int enemies = waveManager != null ? waveManager.EnemiesRemaining : 0;
 
-            float rightPad = 24f;
-            float blockW = 190f;
-            float x = Screen.width - blockW - rightPad;
+            float rightPad = 14f;
+            float boxW = 182f;
+            float boxH = 44f;
+            Rect box = new Rect(Screen.width - boxW - rightPad, 12f, boxW, boxH);
 
-            // Clean open OMD3 typography (exact "WAVES / 6/6" look, zero bulky box!)
-            DrawShadowedLabel(new Rect(x, 12f, blockW, 18f), "OLEADAS", _waveHeaderStyle, _colTurquoise);
-            DrawShadowedLabel(new Rect(x, 26f, blockW, 38f), $"{wave}/{maxWaves}", _waveBigNumberStyle, _colSunWhite);
+            DrawRoundedPanel(box, _colNavyGlass, _colGold);
 
-            // Compact Enemy Counter Pill directly below
-            Rect enBadge = new Rect(Screen.width - 146f - rightPad, 68f, 146f, 24f);
-            Color enBg = enemies > 0 ? new Color(0.50f, 0.12f, 0.11f, 0.86f) : _colNavyGlass;
-            DrawRoundedPanel(enBadge, enBg, enemies > 0 ? _colCoral : _colTurquoise);
-            DrawShadowedLabel(enBadge, $"ENEMIGOS:  {enemies}", _smallCenterStyle, _colSunWhite);
+            // Left stacked metadata: OLEADA / ENEMIGOS: N
+            DrawShadowedLabel(new Rect(box.x + 8f, box.y + 6f, 96f, 15f), "OLEADA", _waveHeaderStyle, _colSoftCyan);
+            DrawShadowedLabel(new Rect(box.x + 8f, box.y + 21f, 96f, 16f), $"ENEMIGOS: {enemies}", _waveHeaderStyle, enemies > 0 ? _colCoral : _colSunWhite);
+
+            // Right bold gold wave counter ("2/5")
+            _waveBigNumberStyle.fontSize = 25;
+            DrawShadowedLabel(new Rect(box.xMax - 74f, box.y + 4f, 64f, 36f), $"{wave}/{maxWaves}", _waveBigNumberStyle, _colGold);
+        }
+
+        private void DrawTopRightQuickBarAndAudioPopover()
+        {
+            if (audioSettings == null) audioSettings = FindAnyObjectByType<SalouAudioSettings>();
+            if (coopLobbyUI == null) coopLobbyUI = FindAnyObjectByType<SalouCoopLobbyUI>();
+
+            float rightPad = 14f;
+            float y = 62f;
+            float h = 24f;
+            float gap = 6f;
+
+            bool inRoom = coopManager != null && coopManager.IsInRoom;
+            string roomLabel = inRoom
+                ? $"SALA: {coopManager.RoomCode} ({coopManager.ConnectedPlayerCount}/4)"
+                : "CO-OP [L]";
+            float roomW = inRoom ? 132f : 78f;
+            float audioW = 78f;
+            float helpW = 36f;
+
+            Rect helpRect = new Rect(Screen.width - rightPad - helpW, y, helpW, h);
+            Rect roomRect = new Rect(helpRect.x - gap - roomW, y, roomW, h);
+            Rect audioRect = new Rect(roomRect.x - gap - audioW, y, audioW, h);
+
+            // [O] Audio Quick Pill
+            if (DrawInteractivePill(audioRect, "Audio [O]", _showAudioOptions ? _colGold : _colTurquoise, _showAudioOptions))
+            {
+                ToggleAudioOptions(!_showAudioOptions);
+            }
+
+            // [L] Co-Op Room Quick Pill
+            if (DrawInteractivePill(roomRect, roomLabel, inRoom ? _colGold : _colTurquoise, false))
+            {
+                if (_showAudioOptions) ToggleAudioOptions(false);
+                if (coopLobbyUI != null) coopLobbyUI.SetLobbyOpen(true);
+                else if (coopManager != null) coopManager.IsLobbyOpen = true;
+            }
+
+            // [H] Controls Reference Toggle Pill
+            if (DrawInteractivePill(helpRect, "[H]", _showControls ? _colGold : _colTurquoise, _showControls))
+            {
+                _showControls = !_showControls;
+            }
+
+            // Sleek Floating Audio Options Popover directly below the Top-Right bar!
+            if (_showAudioOptions)
+            {
+                float popW = 244f;
+                float popH = 128f;
+                Rect pop = new Rect(Screen.width - rightPad - popW, y + h + 8f, popW, popH);
+
+                if (Event.current.type == EventType.Repaint)
+                {
+                    DrawRoundedPanel(pop, _colNavyDeep, _colGold);
+                    DrawRect(new Rect(pop.x + 10f, pop.y + 1f, pop.width - 20f, 3f), _colTurquoise);
+                    DrawShadowedLabel(new Rect(pop.x + 12f, pop.y + 8f, 170f, 18f), "OPCIONES DE AUDIO", _smallBoldStyle, _colGold);
+                }
+
+                // Close [X] button
+                Rect closeBtn = new Rect(pop.xMax - 28f, pop.y + 6f, 22f, 20f);
+                if (DrawInteractivePill(closeBtn, "X", _colCoral, false))
+                {
+                    ToggleAudioOptions(false);
+                    return;
+                }
+
+                float musicVal = audioSettings != null ? audioSettings.musicVolume : 0.20f;
+                float sfxVal = audioSettings != null ? audioSettings.sfxVolume : 0.95f;
+                bool muted = audioSettings != null && audioSettings.allMuted;
+
+                // Music Volume row
+                if (Event.current.type == EventType.Repaint)
+                {
+                    DrawShadowedLabel(new Rect(pop.x + 12f, pop.y + 34f, 108f, 18f), $"MÚSICA: {Mathf.RoundToInt(musicVal * 100f)}%", _microBoldStyle, _colSoftCyan);
+                }
+                float newMusic = GUI.HorizontalSlider(new Rect(pop.x + 114f, pop.y + 37f, pop.width - 126f, 16f), musicVal, 0f, 1f);
+                if (audioSettings != null && Mathf.Abs(newMusic - musicVal) > 0.002f)
+                {
+                    audioSettings.SetMusicVolume(newMusic);
+                }
+
+                // Voices / SFX Volume row
+                if (Event.current.type == EventType.Repaint)
+                {
+                    DrawShadowedLabel(new Rect(pop.x + 12f, pop.y + 60f, 108f, 18f), $"VOCES/SFX: {Mathf.RoundToInt(sfxVal * 100f)}%", _microBoldStyle, _colSoftCyan);
+                }
+                float newSfx = GUI.HorizontalSlider(new Rect(pop.x + 114f, pop.y + 63f, pop.width - 126f, 16f), sfxVal, 0f, 1f);
+                if (audioSettings != null && Mathf.Abs(newSfx - sfxVal) > 0.002f)
+                {
+                    audioSettings.SetSfxVolume(newSfx);
+                }
+
+                // Mute / Unmute + Done buttons
+                Rect muteBtn = new Rect(pop.x + 12f, pop.y + 90f, 126f, 26f);
+                if (DrawInteractivePill(muteBtn, muted ? "AUDIO: OFF" : "AUDIO: ON", muted ? _colCoral : _colEmerald, muted))
+                {
+                    if (audioSettings != null) audioSettings.SetAllMuted(!muted);
+                }
+
+                Rect okBtn = new Rect(muteBtn.xMax + 8f, pop.y + 90f, pop.width - 158f, 26f);
+                if (DrawInteractivePill(okBtn, "LISTO [O]", _colGold, false))
+                {
+                    ToggleAudioOptions(false);
+                }
+            }
+        }
+
+        private bool DrawInteractivePill(Rect rect, string label, Color borderColor, bool highlighted)
+        {
+            if (Event.current.type == EventType.Repaint)
+            {
+                Color bg = highlighted
+                    ? new Color(borderColor.r * 0.28f + 0.03f, borderColor.g * 0.28f + 0.08f, borderColor.b * 0.28f + 0.14f, 0.94f)
+                    : _colNavyGlass;
+                DrawRoundedPanel(rect, bg, borderColor);
+                DrawShadowedLabel(rect, label, _microCenterStyle, highlighted ? _colGold : _colSunWhite);
+            }
+            return GUI.Button(rect, GUIContent.none, GUIStyle.none);
         }
 
         // =====================================================================
-        //  4. BOTTOM-LEFT: ICONIC OMD3 GOLD COUNTER + DASH + ACTIVE SKILLS
+        //  4. BOTTOM-LEFT: PROPUESTA 1 FRAMED GOLD COIN PILL + COMPACT DASH
         // =====================================================================
 
         private void DrawBottomLeftGoldAndSkills()
@@ -632,46 +867,52 @@ namespace Orcos4.Gameplay
             var combat = squadSwitcher != null ? squadSwitcher.ActiveCombat : null;
             var weapon = combat != null ? combat.ActiveWeapon : null;
 
-            float baseY = Screen.height - 96f;
+            bool compact = Screen.width < 900;
 
-            // Active Weapon Ability Hint right above Dash & Gold
-            if (weapon != null)
-            {
-                bool isCig = weapon is GiantCigaretteWeapon;
-                Color skillCol = isCig ? _colEmber : (weapon.category == WeaponCategory.Magic ? _colTurquoise : _colGold);
-                string skillStr = $"LMB {weapon.primaryAbilityName}   ·   RMB {weapon.secondaryAbilityName}";
-                DrawShadowedLabel(new Rect(18f, baseY - 12f, 360f, 18f), skillStr, _microBoldStyle, skillCol);
-            }
+            // Propuesta 1 Bottom-Left Gold Coin Pill (`.p1-bl`)
+            float goldW = compact ? 114f : 138f;
+            float goldH = compact ? 38f : 44f;
+            Rect goldBox = new Rect(14f, Screen.height - goldH - 12f, goldW, goldH);
+            DrawRoundedPanel(goldBox, _colNavyGlass, _colGold);
 
-            // Compact Dash Gauge
-            if (loco != null)
+            float coinSz = compact ? 24f : 28f;
+            Rect coinRect = new Rect(goldBox.x + 9f, goldBox.y + (goldH - coinSz) * 0.5f, coinSz, coinSz);
+            DrawCircle(coinRect, new Color(0.76f, 0.54f, 0.10f, 1f));
+            DrawCircle(new Rect(coinRect.x + 3f, coinRect.y + 3f, coinRect.width - 6f, coinRect.height - 6f), _colGold);
+            DrawCircleRing(coinRect, new Color(1f, 0.96f, 0.78f, 0.95f));
+            DrawShadowedLabel(coinRect, "$", _smallCenterStyle, _colNavyDeep);
+
+            _goldBigStyle.fontSize = compact ? 19 : 23;
+            DrawShadowedLabel(new Rect(coinRect.xMax + 8f, goldBox.y + 2f, goldBox.width - coinSz - 20f, goldH - 4f), gold.ToString("N0"), _goldBigStyle, _colGold);
+
+            // Compact Dash Gauge neatly stacked above the Gold Pill (hidden on tiny screens where joystick sits!)
+            if (loco != null && !compact)
             {
-                Rect dashRect = new Rect(18f, baseY + 10f, 210f, 18f);
-                DrawRoundedPanel(dashRect, _colNavyDeep, _colEmerald);
+                Rect dashRect = new Rect(14f, goldBox.y - 24f, 166f, 18f);
+                DrawRoundedPanel(dashRect, _colNavyDeep, new Color(_colEmerald.r, _colEmerald.g, _colEmerald.b, 0.80f));
                 float ready = 1f - loco.DashCooldownNormalized;
                 float fillW = Mathf.Max(0f, (dashRect.width - 4f) * ready);
                 if (fillW > 2f)
                 {
-                    DrawRect(new Rect(dashRect.x + 2f, dashRect.y + 2f, fillW, dashRect.height - 4f), _colEmerald * (ready >= 0.99f ? 0.82f : 0.45f));
+                    DrawRect(new Rect(dashRect.x + 2f, dashRect.y + 2f, fillW, dashRect.height - 4f), _colEmerald * (ready >= 0.99f ? 0.78f : 0.42f));
                 }
                 string dashTxt = loco.DashCooldownRemaining > 0.05f
                     ? $"Esquivar ({loco.DashCooldownRemaining:F1}s)"
-                    : "Esquivar [Ctrl / C]  LISTO";
+                    : "Esquivar [Ctrl/C] LISTO";
                 DrawShadowedLabel(new Rect(dashRect.x + 6f, dashRect.y + 1f, dashRect.width - 10f, dashRect.height), dashTxt, _microBoldStyle, _colSunWhite);
+
+                if (weapon != null)
+                {
+                    bool isCig = weapon is GiantCigaretteWeapon;
+                    Color skillCol = isCig ? _colEmber : (weapon.category == WeaponCategory.Magic ? _colTurquoise : _colGold);
+                    string skillStr = $"LMB {weapon.primaryAbilityName} · RMB {weapon.secondaryAbilityName}";
+                    DrawShadowedLabel(new Rect(14f, dashRect.y - 18f, 340f, 16f), skillStr, _microBoldStyle, skillCol);
+                }
             }
-
-            // Iconic OMD3 Bottom-Left Gold Coin Emblem + Large Bold Gold Number (like "4,182" in OMD3!)
-            Rect coinRect = new Rect(18f, Screen.height - 54f, 34f, 34f);
-            DrawCircle(coinRect, new Color(0.76f, 0.54f, 0.10f, 1f));
-            DrawCircle(new Rect(coinRect.x + 4f, coinRect.y + 4f, coinRect.width - 8f, coinRect.height - 8f), _colGold);
-            DrawCircleRing(coinRect, _colSunWhite);
-            DrawShadowedLabel(coinRect, "$", _titleStyle, _colNavyDeep);
-
-            DrawShadowedLabel(new Rect(coinRect.xMax + 8f, Screen.height - 56f, 180f, 38f), gold.ToString("N0"), _goldBigStyle, _colSunWhite);
         }
 
         // =====================================================================
-        //  5. BOTTOM-CENTER: ICONIC OMD3 OPEN FLOATING SQUARE HOTBAR
+        //  5. BOTTOM-CENTER: PROPUESTA 1 FLOATING SQUARE HOTBAR WITH ICONS
         // =====================================================================
 
         private void DrawBottomCenterOMD3Hotbar()
@@ -684,53 +925,50 @@ namespace Orcos4.Gameplay
                 ? squadSwitcher.ActiveCombat.ActiveWeapon
                 : null;
 
-            float tileSize = Screen.width < 900 ? 54f : 68f;
-            float gap = Screen.width < 900 ? 6f : 10f;
-            float totalW = tileSize * 5f + gap * 4f;
+            bool compact = Screen.width < 900;
+            float tileW = compact ? 52f : 64f;
+            float tileH = compact ? 54f : 66f;
+            float gap = compact ? 6f : 9f;
+            float totalW = tileW * 5f + gap * 4f;
             float startX = (Screen.width - totalW) * 0.5f;
-            float y = Screen.height - tileSize - 26f;
+            float y = Screen.height - tileH - 12f;
 
-            // Subtle single-line mode hint cleanly above the tiles (never overflows screen!)
-            float hintW = Mathf.Min(totalW + 180f, Screen.width - 24f);
-            Rect hintRect = new Rect((Screen.width - hintW) * 0.5f, y - 24f, hintW, 18f);
-            string hintText = Screen.width < 900
-                ? (inTrapMode ? "TRAMPAS · [LMB] Poner · [V] Rotar · [B] Combate" : "[LMB] Ataque · [RMB] Especial · [E] Arma")
-                : (inTrapMode
-                    ? "MODO TRAMPAS:  [LMB] Colocar  ·  [V] Rotar 90°  ·  [X] Vender 75%  ·  [RMB/B] Combate"
-                    : "MODO COMBATE:  [LMB] Ataque  ·  [RMB] Especial  ·  [E/Q] Arma  ·  [6-9/B] Trampas");
-            DrawShadowedLabel(hintRect, hintText, _microCenterStyle, inTrapMode ? _colGold : new Color(0.84f, 0.96f, 1.0f));
+            // Subtle trap-mode prompt only when placing traps so combat stays ultra clean!
+            if (inTrapMode)
+            {
+                float hintW = Mathf.Min(totalW + 140f, Screen.width - 24f);
+                Rect hintRect = new Rect((Screen.width - hintW) * 0.5f, y - 22f, hintW, 18f);
+                string hintText = compact
+                    ? "TRAMPAS · [LMB] Poner · [V] Rotar · [B] Combate"
+                    : "MODO TRAMPAS:  [LMB] Colocar  ·  [V] Rotar 90°  ·  [X] Vender 75%  ·  [RMB/B] Combate";
+                DrawShadowedLabel(hintRect, hintText, _microCenterStyle, _colGold);
+            }
 
             // Tile 0: Active Weapon [E]
             bool isCigarette = weapon is GiantCigaretteWeapon;
             bool isMagic = weapon != null && weapon.category == WeaponCategory.Magic;
             Color wAccent = isCigarette ? _colEmber : (isMagic ? _colTurquoise : _colGold);
-            string wGlyph = isCigarette ? "CIG" : (isMagic ? "MAG" : "ESP");
-            string wName = isCigarette ? "Cigarrillo" : (isMagic ? "Bastón" : "Espada");
-            string wFooter = weapon == null ? "" : weapon.IsSecondaryChanneling ? "Activo"
-                : weapon.CanSecondary ? "Especial" : $"{weapon.SecondaryCooldownRemaining:F1} s";
+            Texture2D wIcon = isCigarette ? _iconCigaretteTex : (isMagic ? _iconStaffTex : _iconSwordTex);
+            string wName = isCigarette ? "Piti" : (isMagic ? "Bastón" : "Espada");
+            string wFooter = weapon == null ? ""
+                : (weapon.IsSecondaryChanneling ? "HUMO"
+                    : (isCigarette ? "FUEGO" : (weapon.CanSecondary ? "LISTO" : $"{weapon.SecondaryCooldownRemaining:F1}s")));
 
-            Rect wRect = new Rect(startX, y, tileSize, tileSize);
-            DrawHotbarTile(wRect, "E", wGlyph, wName, wFooter, !inTrapMode, true, wAccent);
+            Rect wRect = new Rect(startX, y, tileW, tileH);
+            DrawHotbarTile(wRect, "E", wIcon, wName, wFooter, !inTrapMode, true, wAccent);
             if (!inTrapMode && weapon != null && !weapon.CanSecondary)
             {
-                Rect meter = new Rect(wRect.x + 7f, wRect.yMax - 7f, wRect.width - 14f, 3f);
+                Rect meter = new Rect(wRect.x + 7f, wRect.yMax - 5f, wRect.width - 14f, 3f);
                 DrawRect(meter, _colNavyDeep);
                 meter.width *= 1f - weapon.SecondaryCooldownNormalized;
                 if (meter.width > 0f) DrawRect(meter, wAccent);
             }
 
-            // Tiles 1..4: Traps [6]..[9] with crisp $100 / $150 / $200 / $125 directly below each tile (exact OMD3!)
+            // Tiles 1..4: Traps [6]..[9] with crisp procedural icons + cyan prices inside tile (exact Propuesta 1!)
             string[] keys = { "6", "7", "8", "9" };
-            string[] glyphs = { "BAR", "PIN", "MUE", "ALQ" };
+            Texture2D[] icons = { _iconBarricadeTex, _iconSpikesTex, _iconSpringTex, _iconTarTex };
             string[] names = { "Barricada", "Pinchos", "Muelle", "Alquitrán" };
             int[] defaultCosts = { 100, 150, 200, 125 };
-            Color[] accents =
-            {
-                _colGold,
-                new Color(0.86f, 0.92f, 0.98f),
-                _colTurquoise,
-                new Color(0.68f, 0.44f, 0.96f)
-            };
 
             for (int i = 0; i < 4; i++)
             {
@@ -738,15 +976,15 @@ namespace Orcos4.Gameplay
                 bool selected = inTrapMode && selectedTrap == i;
                 bool canAfford = gold >= cost;
 
-                Rect r = new Rect(startX + (i + 1) * (tileSize + gap), y, tileSize, tileSize);
-                DrawHotbarTile(r, keys[i], glyphs[i], names[i], $"${cost}", selected, canAfford, accents[i]);
+                Rect r = new Rect(startX + (i + 1) * (tileW + gap), y, tileW, tileH);
+                DrawHotbarTile(r, keys[i], icons[i], names[i], $"${cost}", selected, canAfford, _colEmber);
             }
         }
 
         private void DrawHotbarTile(
             Rect rect,
             string keyLabel,
-            string iconGlyph,
+            Texture2D iconTex,
             string shortTitle,
             string footerText,
             bool isActive,
@@ -754,32 +992,36 @@ namespace Orcos4.Gameplay
             Color accent)
         {
             Color tileBg = isActive
-                ? new Color(accent.r * 0.28f + 0.04f, accent.g * 0.28f + 0.12f, accent.b * 0.28f + 0.20f, 0.92f)
-                : (canAfford ? _colNavyGlass : new Color(0.28f, 0.08f, 0.09f, 0.78f));
+                ? new Color(0.25f, 0.10f, 0.04f, 0.90f)
+                : (canAfford ? _colNavyGlass : new Color(0.26f, 0.07f, 0.08f, 0.84f));
             Color borderCol = isActive
                 ? accent
-                : (canAfford ? new Color(0.65f, 0.84f, 0.96f, 0.55f) : _colCoral);
+                : (canAfford ? new Color(0.62f, 0.76f, 0.86f, 0.58f) : _colCoral);
 
             DrawRoundedPanel(rect, tileBg, borderCol);
             if (isActive)
             {
-                // Luminous OMD3 double highlight border on active slot
-                DrawRect(new Rect(rect.x + 8f, rect.y + 1f, rect.width - 16f, 3f), accent);
+                DrawRect(new Rect(rect.x + 8f, rect.y + 1f, rect.width - 16f, 2.5f), accent);
             }
 
-            // Small key number in top-left corner of tile (exact OMD3 tile style!)
-            DrawShadowedLabel(new Rect(rect.x + 5f, rect.y + 3f, 20f, 16f), keyLabel, _microBoldStyle, isActive ? accent : _colSunWhite);
+            // Micro key badge top-left
+            DrawShadowedLabel(new Rect(rect.x + 5f, rect.y + 2f, 18f, 14f), keyLabel, _microBoldStyle, isActive ? accent : _colSoftCyan);
 
-            // Stylized center emblem pill + label
-            Rect emblem = new Rect(rect.x + 15f, rect.y + 16f, rect.width - 30f, 24f);
-            DrawRoundedPanel(emblem, new Color(accent.r * 0.35f, accent.g * 0.35f, accent.b * 0.35f, 0.85f), accent);
-            DrawShadowedLabel(emblem, iconGlyph, _smallCenterStyle, _colSunWhite);
+            // Crisp centered procedural icon
+            float icSz = Mathf.Min(rect.width, rect.height) * 0.42f;
+            if (iconTex != null)
+            {
+                Rect icRect = new Rect(rect.x + (rect.width - icSz) * 0.5f, rect.y + 7f, icSz, icSz);
+                Color prev = GUI.color;
+                GUI.color = canAfford ? Color.white : new Color(1f, 0.55f, 0.55f, 0.72f);
+                GUI.DrawTexture(icRect, iconTex, ScaleMode.ScaleToFit, true);
+                GUI.color = prev;
+            }
 
-            DrawShadowedLabel(new Rect(rect.x + 2f, rect.yMax - 20f, rect.width - 4f, 17f), shortTitle, _microCenterStyle, _colSunWhite);
-
-            // Crisp gold cost / footer directly underneath the square tile (exact "$300 $600 $700" OMD3 look!)
-            Color footerCol = !canAfford ? _colCoral : (footerText.StartsWith("$") ? _colTurquoise : _colGold);
-            DrawShadowedLabel(new Rect(rect.x - 4f, rect.yMax + 2f, rect.width + 8f, 18f), footerText, _smallCenterStyle, footerCol);
+            // Item name + cyan price neatly inside bottom of tile (zero overflow!)
+            DrawShadowedLabel(new Rect(rect.x + 1f, rect.yMax - 27f, rect.width - 2f, 14f), shortTitle, _microCenterStyle, _colSunWhite);
+            Color footerCol = !canAfford ? _colCoral : (isActive && !footerText.StartsWith("$") ? _colEmber : _colCyanPrice);
+            DrawShadowedLabel(new Rect(rect.x + 1f, rect.yMax - 15f, rect.width - 2f, 14f), footerText, _microCenterStyle, footerCol);
         }
 
         // =====================================================================
@@ -1253,6 +1495,175 @@ namespace Orcos4.Gameplay
             }
 
             tex.SetPixels(pixels);
+            tex.Apply();
+            return tex;
+        }
+
+        private static string GetFirstNameUpper(string fullName)
+        {
+            if (string.IsNullOrWhiteSpace(fullName)) return "HÉROE";
+            string[] parts = fullName.Trim().Split(' ');
+            return parts[0].ToUpperInvariant();
+        }
+
+        private static Texture2D BeginIconTex(int size, out Color[] pixels)
+        {
+            var tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            pixels = new Color[size * size];
+            return tex;
+        }
+
+        private static void PaintDisc(Color[] pixels, int size, float cx, float cy, float r, Color col)
+        {
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float d = Mathf.Sqrt((x - cx) * (x - cx) + (y - cy) * (y - cy));
+                    float a = Mathf.Clamp01(r + 0.6f - d) * col.a;
+                    if (a <= 0.001f) continue;
+                    int idx = y * size + x;
+                    Color dst = pixels[idx];
+                    float outA = a + dst.a * (1f - a);
+                    if (outA > 0.001f)
+                    {
+                        pixels[idx] = new Color(
+                            (col.r * a + dst.r * dst.a * (1f - a)) / outA,
+                            (col.g * a + dst.g * dst.a * (1f - a)) / outA,
+                            (col.b * a + dst.b * dst.a * (1f - a)) / outA,
+                            outA);
+                    }
+                }
+            }
+        }
+
+        private static void PaintSeg(Color[] pixels, int size, float ax, float ay, float bx, float by, float halfW, Color col)
+        {
+            float vx = bx - ax;
+            float vy = by - ay;
+            float lenSq = Mathf.Max(0.0001f, vx * vx + vy * vy);
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    float t = Mathf.Clamp01(((x - ax) * vx + (y - ay) * vy) / lenSq);
+                    float px = ax + vx * t;
+                    float py = ay + vy * t;
+                    float d = Mathf.Sqrt((x - px) * (x - px) + (y - py) * (y - py));
+                    float a = Mathf.Clamp01(halfW + 0.6f - d) * col.a;
+                    if (a <= 0.001f) continue;
+                    int idx = y * size + x;
+                    Color dst = pixels[idx];
+                    float outA = a + dst.a * (1f - a);
+                    if (outA > 0.001f)
+                    {
+                        pixels[idx] = new Color(
+                            (col.r * a + dst.r * dst.a * (1f - a)) / outA,
+                            (col.g * a + dst.g * dst.a * (1f - a)) / outA,
+                            (col.b * a + dst.b * dst.a * (1f - a)) / outA,
+                            outA);
+                    }
+                }
+            }
+        }
+
+        private static Texture2D CreateCigaretteIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            // Smoke wisps rising from lit ember tip (top-right)
+            PaintDisc(px, s, s * 0.78f, s * 0.78f, s * 0.10f, new Color(0.92f, 0.96f, 1f, 0.45f));
+            PaintDisc(px, s, s * 0.84f, s * 0.88f, s * 0.08f, new Color(0.92f, 0.96f, 1f, 0.30f));
+            // White paper shaft + warm cork filter + glowing orange-red ember tip
+            PaintSeg(px, s, s * 0.16f, s * 0.24f, s * 0.74f, s * 0.62f, s * 0.095f, new Color(0.97f, 0.97f, 0.95f, 1f));
+            PaintSeg(px, s, s * 0.16f, s * 0.24f, s * 0.36f, s * 0.37f, s * 0.098f, new Color(0.90f, 0.60f, 0.24f, 1f));
+            PaintDisc(px, s, s * 0.75f, s * 0.63f, s * 0.105f, new Color(1.00f, 0.36f, 0.08f, 1f));
+            PaintDisc(px, s, s * 0.76f, s * 0.64f, s * 0.055f, new Color(1.00f, 0.88f, 0.38f, 1f));
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateSwordIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            PaintSeg(px, s, s * 0.28f, s * 0.28f, s * 0.82f, s * 0.82f, s * 0.085f, new Color(0.88f, 0.94f, 1f, 1f));
+            PaintSeg(px, s, s * 0.16f, s * 0.42f, s * 0.42f, s * 0.16f, s * 0.065f, new Color(1.00f, 0.82f, 0.36f, 1f));
+            PaintSeg(px, s, s * 0.14f, s * 0.14f, s * 0.28f, s * 0.28f, s * 0.060f, new Color(0.56f, 0.32f, 0.14f, 1f));
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateStaffIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            PaintSeg(px, s, s * 0.18f, s * 0.16f, s * 0.70f, s * 0.68f, s * 0.065f, new Color(0.72f, 0.48f, 0.22f, 1f));
+            PaintDisc(px, s, s * 0.74f, s * 0.74f, s * 0.18f, new Color(0.00f, 0.78f, 0.96f, 0.48f));
+            PaintDisc(px, s, s * 0.74f, s * 0.74f, s * 0.12f, new Color(0.58f, 0.96f, 1.00f, 1f));
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateBarricadeIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            Color brickA = new Color(0.92f, 0.66f, 0.32f, 1f);
+            Color brickB = new Color(0.78f, 0.50f, 0.22f, 1f);
+            PaintSeg(px, s, s * 0.16f, s * 0.26f, s * 0.84f, s * 0.26f, s * 0.09f, brickB);
+            PaintSeg(px, s, s * 0.20f, s * 0.50f, s * 0.80f, s * 0.50f, s * 0.09f, brickA);
+            PaintSeg(px, s, s * 0.16f, s * 0.74f, s * 0.84f, s * 0.74f, s * 0.09f, brickB);
+            PaintSeg(px, s, s * 0.28f, s * 0.16f, s * 0.28f, s * 0.84f, s * 0.055f, new Color(0.96f, 0.84f, 0.54f, 1f));
+            PaintSeg(px, s, s * 0.72f, s * 0.16f, s * 0.72f, s * 0.84f, s * 0.055f, new Color(0.96f, 0.84f, 0.54f, 1f));
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateSpikesIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            PaintSeg(px, s, s * 0.14f, s * 0.22f, s * 0.86f, s * 0.22f, s * 0.08f, new Color(0.42f, 0.50f, 0.58f, 1f));
+            Color steel = new Color(0.92f, 0.96f, 1.00f, 1f);
+            PaintSeg(px, s, s * 0.24f, s * 0.26f, s * 0.26f, s * 0.78f, s * 0.065f, steel);
+            PaintSeg(px, s, s * 0.50f, s * 0.26f, s * 0.50f, s * 0.86f, s * 0.075f, steel);
+            PaintSeg(px, s, s * 0.76f, s * 0.26f, s * 0.74f, s * 0.78f, s * 0.065f, steel);
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateSpringIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            Color cyan = new Color(0.24f, 0.86f, 1.00f, 1f);
+            PaintSeg(px, s, s * 0.20f, s * 0.22f, s * 0.80f, s * 0.22f, s * 0.075f, new Color(0.96f, 0.82f, 0.36f, 1f));
+            PaintSeg(px, s, s * 0.26f, s * 0.32f, s * 0.74f, s * 0.44f, s * 0.055f, cyan);
+            PaintSeg(px, s, s * 0.74f, s * 0.44f, s * 0.26f, s * 0.58f, s * 0.055f, cyan);
+            PaintSeg(px, s, s * 0.50f, s * 0.64f, s * 0.50f, s * 0.86f, s * 0.065f, new Color(1f, 1f, 1f, 1f));
+            PaintSeg(px, s, s * 0.34f, s * 0.72f, s * 0.50f, s * 0.86f, s * 0.055f, new Color(1f, 1f, 1f, 1f));
+            PaintSeg(px, s, s * 0.66f, s * 0.72f, s * 0.50f, s * 0.86f, s * 0.055f, new Color(1f, 1f, 1f, 1f));
+            tex.SetPixels(px);
+            tex.Apply();
+            return tex;
+        }
+
+        private static Texture2D CreateTarIconTexture(int s)
+        {
+            var tex = BeginIconTex(s, out Color[] px);
+            Color tar = new Color(0.44f, 0.24f, 0.78f, 1f);
+            Color bubble = new Color(0.78f, 0.56f, 1.00f, 1f);
+            PaintDisc(px, s, s * 0.38f, s * 0.40f, s * 0.24f, tar);
+            PaintDisc(px, s, s * 0.62f, s * 0.42f, s * 0.22f, tar);
+            PaintDisc(px, s, s * 0.50f, s * 0.56f, s * 0.18f, tar);
+            PaintDisc(px, s, s * 0.36f, s * 0.56f, s * 0.07f, bubble);
+            PaintDisc(px, s, s * 0.64f, s * 0.66f, s * 0.09f, bubble);
+            PaintDisc(px, s, s * 0.52f, s * 0.36f, s * 0.06f, bubble);
+            tex.SetPixels(px);
             tex.Apply();
             return tex;
         }

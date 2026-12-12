@@ -222,10 +222,7 @@ namespace Orcos4.Gameplay
                 case "wave":
                     if (waveManager != null && waveManager.State == MatchState.Prep)
                     {
-                        if (coopManager != null && coopManager.IsRemoteClient)
-                            coopManager.QueueStartWaveEvent();
-                        else
-                            waveManager.LaunchNextWaveNow();
+                        waveManager.LaunchNextWaveNow();
                     }
                     break;
                 case "lobby":

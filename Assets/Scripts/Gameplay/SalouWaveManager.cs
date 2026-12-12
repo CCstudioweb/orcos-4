@@ -30,7 +30,8 @@ namespace Orcos4.Gameplay
         [Header("Match Rules")]
         public int startingGold = 700;
         public int maxRiftHealth = 20;
-        public float prepDuration = 12f;
+        public float allReadyCountdownSeconds = 3f;
+        public float partialReadyCountdownSeconds = 20f;
         public int waveClearBonusGold = 150;
         public int totalWaves = 5;
 
@@ -45,7 +46,10 @@ namespace Orcos4.Gameplay
         private int _gold;
         private int _riftHealth;
         private int _currentWave; // 1..5
-        private float _prepTimer;
+        private float _prepTimer = -1f;
+        private bool _prepCountdownActive;
+        private bool _localVotedReady;
+        private readonly HashSet<string> _readyPlayerIds = new HashSet<string>();
 
         private int _totalKills;
         private int _harborSplashes;
@@ -66,6 +70,7 @@ namespace Orcos4.Gameplay
         private Vector3[] _activeRoute;
         private SalouPortPathfinder _pathfinder;
         private PlaytestHUD _hud;
+        private SalouAudioSettings _audioSettings;
         private AudioSource _announcerSource;
         private AudioSource _introSource;
         private AudioSource _enemyBarkSource;
@@ -76,6 +81,9 @@ namespace Orcos4.Gameplay
         private int _lastEnemyBarkIndex = -1;
         private float _enemyBarkTimer = 3.8f;
         private bool _hasPlayedMatchIntro;
+        private bool _matchStarted;
+
+        public bool MatchStarted => _matchStarted;
         private SalouCoopManager _coop;
         private int _nextEnemyNetId = 1;
         private readonly Dictionary<int, EnemyAgent> _remoteEnemiesById = new Dictionary<int, EnemyAgent>();
@@ -88,7 +96,11 @@ namespace Orcos4.Gameplay
         public int MaxRiftHealth => maxRiftHealth;
         public int CurrentWave => _currentWave;
         public int TotalWaves => totalWaves;
-        public float PrepTimeRemaining => Mathf.Max(0f, _prepTimer);
+        public float PrepTimeRemaining => _prepCountdownActive ? Mathf.Max(0f, _prepTimer) : 0f;
+        public bool IsPrepCountdownActive => _state == MatchState.Prep && _prepCountdownActive;
+        public int ReadyPlayersCount => _readyPlayerIds.Count;
+        public int ActiveTeamSize => GetActiveCoopPlayerMultiplier();
+        public bool HasLocalVotedReady => _localVotedReady;
         public int TotalKills => _totalKills;
         public int HarborSplashes => _harborSplashes;
         public int EnemiesRemaining => _enemiesLeftToSpawn + CountLivingActiveEnemies();
@@ -96,6 +108,8 @@ namespace Orcos4.Gameplay
         private void Start()
         {
             _hud = FindAnyObjectByType<PlaytestHUD>();
+            _audioSettings = FindAnyObjectByType<SalouAudioSettings>();
+            if (_audioSettings == null) _audioSettings = gameObject.AddComponent<SalouAudioSettings>();
             _pathfinder = FindAnyObjectByType<SalouPortPathfinder>();
             if (_pathfinder == null)
             {
@@ -145,7 +159,25 @@ namespace Orcos4.Gameplay
             _enemiesLeftToSpawn = 0;
             _spawnQueue.Clear();
 
+            // Stay paused in waiting lobby until player confirms hero & enters the match!
+            bool lobbyCurrentlyOpen = _coop != null && _coop.IsLobbyOpen;
+            _matchStarted = !lobbyCurrentlyOpen;
             EnterPrepPhase(1);
+        }
+
+        public void BeginMatchFromLobby()
+        {
+            if (_matchStarted) return;
+            _matchStarted = true;
+            _prepCountdownActive = false;
+            _prepTimer = -1f;
+            _readyPlayerIds.Clear();
+            _localVotedReady = false;
+            if (!_hasPlayedMatchIntro)
+            {
+                _hasPlayedMatchIntro = true;
+                PlayMatchIntroVoice();
+            }
         }
 
         public void RestartMatch()
@@ -184,7 +216,76 @@ namespace Orcos4.Gameplay
         public void LaunchNextWaveNow()
         {
             if (_state != MatchState.Prep) return;
-            BeginWave(_currentWave);
+            if (_coop != null && _coop.IsRemoteClient)
+            {
+                if (!_localVotedReady)
+                {
+                    _localVotedReady = true;
+                    _coop.QueueStartWaveEvent();
+                    if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                    if (_hud != null)
+                    {
+                        _hud.ShowToast("¡Listo! Voto enviado para comenzar la oleada", new Color(0.28f, 0.92f, 1.0f), 2.2f);
+                    }
+                }
+                return;
+            }
+
+            string localId = (_coop != null && !string.IsNullOrEmpty(_coop.PlayerId)) ? _coop.PlayerId : "local_host";
+            _localVotedReady = true;
+            RegisterWaveStartVote(localId);
+        }
+
+        private void RegisterWaveStartVote(string voterId)
+        {
+            if (_state != MatchState.Prep) return;
+            if (string.IsNullOrEmpty(voterId)) voterId = "player_" + (_readyPlayerIds.Count + 1);
+            bool newlyAdded = _readyPlayerIds.Add(voterId);
+
+            int teamSize = GetActiveCoopPlayerMultiplier();
+            int readyCount = _readyPlayerIds.Count;
+            bool allReady = readyCount >= teamSize;
+
+            if (allReady)
+            {
+                float target = Mathf.Max(1f, allReadyCountdownSeconds);
+                _prepTimer = _prepCountdownActive ? Mathf.Min(_prepTimer, target) : target;
+                _prepCountdownActive = true;
+
+                if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                if (_hud != null)
+                {
+                    string msg = teamSize > 1
+                        ? $"¡Todos listos ({readyCount}/{teamSize})! Oleada {_currentWave} en {Mathf.CeilToInt(_prepTimer)}s"
+                        : $"¡Oleada {_currentWave} comienza en {Mathf.CeilToInt(_prepTimer)}s!";
+                    _hud.ShowToast(msg, new Color(1.0f, 0.56f, 0.18f), 2.4f);
+                }
+            }
+            else if (!_prepCountdownActive)
+            {
+                _prepCountdownActive = true;
+                _prepTimer = Mathf.Max(3f, partialReadyCountdownSeconds);
+
+                if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                if (_hud != null)
+                {
+                    _hud.ShowToast(
+                        $"¡Listos {readyCount}/{teamSize}! Oleada {_currentWave} en {Mathf.CeilToInt(_prepTimer)}s (todos [G] = 3s)",
+                        new Color(1.00f, 0.84f, 0.36f),
+                        3.0f);
+                }
+            }
+            else if (newlyAdded)
+            {
+                if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
+                if (_hud != null)
+                {
+                    _hud.ShowToast(
+                        $"Listos {readyCount}/{teamSize} — Oleada {_currentWave} en {Mathf.CeilToInt(_prepTimer)}s",
+                        new Color(0.28f, 0.92f, 1.0f),
+                        2.0f);
+                }
+            }
         }
 
         private void Update()
@@ -193,24 +294,38 @@ namespace Orcos4.Gameplay
             bool lobbyOpen = _coop != null && _coop.IsLobbyOpen;
             bool isRemoteClient = _coop != null && _coop.IsRemoteClient;
 
-            // Play Urgain's iconic Port de Salou intro the instant the player enters the match from the lobby!
+            // Keep match completely frozen in the Waiting Lobby until player selects hero & starts!
+            if (!_matchStarted)
+            {
+                if (!lobbyOpen)
+                {
+                    BeginMatchFromLobby();
+                }
+                else
+                {
+                    _prepCountdownActive = false;
+                    _prepTimer = -1f;
+                    return;
+                }
+            }
+
+            // Play Urgain's iconic Port de Salou intro once match starts
             if (!lobbyOpen && !_hasPlayedMatchIntro)
             {
                 _hasPlayedMatchIntro = true;
                 PlayMatchIntroVoice();
             }
 
+            // While paused in the Co-Op Lobby during solo Prep, hold prep countdown cleanly
+            if (lobbyOpen && _state == MatchState.Prep && (_coop == null || !_coop.IsInRoom))
+            {
+                return;
+            }
+
             var kb = Keyboard.current;
             if (!lobbyOpen && kb != null && kb.gKey.wasPressedThisFrame && _state == MatchState.Prep)
             {
-                if (isRemoteClient)
-                {
-                    _coop.QueueStartWaveEvent();
-                }
-                else
-                {
-                    LaunchNextWaveNow();
-                }
+                LaunchNextWaveNow();
                 return;
             }
 
@@ -226,10 +341,21 @@ namespace Orcos4.Gameplay
 
             if (_state == MatchState.Prep)
             {
-                _prepTimer -= dt;
-                if (_prepTimer <= 0f)
+                // NEVER auto-start waves: countdown only runs once at least one team member presses Start [G]!
+                if (_prepCountdownActive)
                 {
-                    BeginWave(_currentWave);
+                    // If a teammate disconnected and everyone remaining is now ready, accelerate to 3s!
+                    int teamSize = GetActiveCoopPlayerMultiplier();
+                    if (_readyPlayerIds.Count >= teamSize && _prepTimer > allReadyCountdownSeconds)
+                    {
+                        _prepTimer = allReadyCountdownSeconds;
+                    }
+
+                    _prepTimer -= dt;
+                    if (_prepTimer <= 0f)
+                    {
+                        BeginWave(_currentWave);
+                    }
                 }
             }
             else if (_state == MatchState.WaveActive)
@@ -249,7 +375,10 @@ namespace Orcos4.Gameplay
         {
             _currentWave = upcomingWave;
             _state = MatchState.Prep;
-            _prepTimer = prepDuration;
+            _prepCountdownActive = false;
+            _prepTimer = -1f;
+            _readyPlayerIds.Clear();
+            _localVotedReady = false;
         }
 
         private int GetActiveCoopPlayerMultiplier()
@@ -371,8 +500,10 @@ namespace Orcos4.Gameplay
             if (chosen < 0) return;
 
             _lastEnemyBarkIndex = chosen;
+            float sfxVol = _audioSettings != null ? _audioSettings.EffectiveSfxVolume : 0.90f;
             _enemyBarkSource.transform.position = speaker.transform.position + Vector3.up * 1.5f;
             _enemyBarkSource.clip = _enemyBarkClips[chosen];
+            _enemyBarkSource.volume = sfxVol;
             _enemyBarkSource.pitch = UnityEngine.Random.Range(0.95f, 1.06f);
             _enemyBarkSource.Play();
             _enemyBarkTimer = UnityEngine.Random.Range(4.8f, 8.2f);
@@ -383,8 +514,10 @@ namespace Orcos4.Gameplay
             EnsureAnnouncerAudio();
             if (_introSource != null && _introUrgainClip != null)
             {
+                float sfxVol = _audioSettings != null ? _audioSettings.EffectiveSfxVolume : 0.95f;
                 _introSource.Stop();
                 _introSource.clip = _introUrgainClip;
+                _introSource.volume = sfxVol;
                 _introSource.Play();
                 if (_hud == null) _hud = FindAnyObjectByType<PlaytestHUD>();
                 if (_hud != null)
@@ -400,8 +533,9 @@ namespace Orcos4.Gameplay
             if (_announcerSource == null || _abrirFisuraClip == null) return;
             // Don't talk over Urgain's intro during Wave 1; always play cleanly on Wave 2+ or once intro finishes!
             if (waveNum == 1 && _introSource != null && _introSource.isPlaying) return;
+            float sfxVol = _audioSettings != null ? _audioSettings.EffectiveSfxVolume : 0.95f;
             _announcerSource.Stop();
-            _announcerSource.PlayOneShot(_abrirFisuraClip, 0.95f);
+            _announcerSource.PlayOneShot(_abrirFisuraClip, sfxVol);
         }
 
         private void BuildWaveSpawnQueue(int waveNum, int coopMultiplier = 1)
@@ -801,7 +935,7 @@ namespace Orcos4.Gameplay
                 matchState = _state.ToString(),
                 riftHealth = _riftHealth,
                 gold = _gold,
-                prepTimer = (float)Math.Round(_prepTimer, 2),
+                prepTimer = _prepCountdownActive ? (float)Math.Round(_prepTimer, 2) : -1f,
                 totalKills = _totalKills,
                 enemiesLeftToSpawn = _enemiesLeftToSpawn,
                 enemies = list.ToArray(),
@@ -813,14 +947,21 @@ namespace Orcos4.Gameplay
         {
             if (snap == null) return;
 
+            int prevWave = _currentWave;
+            MatchState prevState = _state;
             _currentWave = Mathf.Max(1, snap.wave);
             if (Enum.TryParse(snap.matchState, out MatchState parsed))
             {
                 _state = parsed;
             }
+            if (_state != MatchState.Prep || prevWave != _currentWave || prevState != MatchState.Prep)
+            {
+                _localVotedReady = false;
+            }
             _riftHealth = snap.riftHealth;
             _gold = snap.gold;
-            _prepTimer = snap.prepTimer;
+            _prepCountdownActive = _state == MatchState.Prep && snap.prepTimer > 0f;
+            _prepTimer = _prepCountdownActive ? snap.prepTimer : -1f;
             _totalKills = snap.totalKills;
             _enemiesLeftToSpawn = snap.enemiesLeftToSpawn;
 
@@ -891,10 +1032,10 @@ namespace Orcos4.Gameplay
             }
         }
 
-        private void HandleRemoteStartWave()
+        private void HandleRemoteStartWave(string senderId)
         {
             if (_coop != null && _coop.IsRemoteClient) return;
-            LaunchNextWaveNow();
+            RegisterWaveStartVote(senderId);
         }
 
         private void HandleRemoteRestartMatch()

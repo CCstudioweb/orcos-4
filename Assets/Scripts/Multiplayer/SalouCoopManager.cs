@@ -97,7 +97,7 @@ namespace Orcos4.Multiplayer
         public event Action<CoopWorldSnapshot> OnRemoteWorldSnapshotReceived;
         public event Action<CoopHitEventPayload> OnRemoteEnemyHitReceived;
         public event Action<CoopTrapEventPayload> OnRemoteTrapPlaceReceived;
-        public event Action OnRemoteStartWaveReceived;
+        public event Action<string> OnRemoteStartWaveReceived;
         public event Action OnRemoteRestartMatchReceived;
         public Func<CoopWorldSnapshot> BuildHostWorldSnapshot;
 
@@ -950,7 +950,7 @@ namespace Orcos4.Multiplayer
                         break;
 
                     case CoopEventTypes.StartWave:
-                        OnRemoteStartWaveReceived?.Invoke();
+                        OnRemoteStartWaveReceived?.Invoke(evt.senderId);
                         break;
 
                     case CoopEventTypes.RestartMatch:

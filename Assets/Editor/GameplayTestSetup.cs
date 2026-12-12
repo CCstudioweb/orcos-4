@@ -238,7 +238,8 @@ public static class GameplayTestSetup
         waveMgr.orcBrutePrefab = orcBrutePrefab;
         waveMgr.startingGold = 700;
         waveMgr.maxRiftHealth = 20;
-        waveMgr.prepDuration = 12f;
+        waveMgr.allReadyCountdownSeconds = 3f;
+        waveMgr.partialReadyCountdownSeconds = 20f;
         waveMgr.waveClearBonusGold = 150;
         waveMgr.totalWaves = 5;
         waveMgr.waypointsRootName = "06_Waypoints_And_Spawns";

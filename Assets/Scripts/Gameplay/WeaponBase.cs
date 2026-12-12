@@ -60,10 +60,12 @@ namespace Orcos4.Gameplay
         private bool _basePoseCaptured;
 
         // Hero attack voice pool (Standard 1..4 on all weapons; Standard 1..4 + Piti 1..4 on Giant Cigarette!)
+        // Fires every 3rd attack so voice lines feel punchy without spamming every swing.
         private readonly AudioClip[] _stdAttackVoices = new AudioClip[4];
         private readonly AudioClip[] _pitiAttackVoices = new AudioClip[4];
         private bool _attackVoicesLoaded;
         private int _lastAttackVoicePick = -1;
+        private int _attackVoiceHitCounter;
         private float _attackVoiceCooldown;
 
         public float PrimaryCooldownRemaining => Mathf.Max(0f, PrimaryTimer);
@@ -122,6 +124,9 @@ namespace Orcos4.Gameplay
 
         protected void TryPlayHeroAttackVoice(Transform owner, bool includePiti)
         {
+            _attackVoiceHitCounter++;
+            if (_attackVoiceHitCounter % 3 != 0) return;
+
             if (!_attackVoicesLoaded)
             {
                 _attackVoicesLoaded = true;
@@ -178,8 +183,10 @@ namespace Orcos4.Gameplay
             if (chosen < 0) return;
 
             AudioClip clip = chosen < 4 ? _stdAttackVoices[chosen] : _pitiAttackVoices[chosen - 4];
+            var audioSettings = FindAnyObjectByType<SalouAudioSettings>();
             _lastAttackVoicePick = chosen;
             src.clip = clip;
+            src.volume = audioSettings != null ? audioSettings.EffectiveSfxVolume : 0.95f;
             src.pitch = UnityEngine.Random.Range(0.97f, 1.03f);
             src.Play();
             _attackVoiceCooldown = 0.45f;
